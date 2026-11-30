@@ -23,16 +23,16 @@
   --bg-soft: #ffffff;
   --panel: #ffffff;
   --panel-2: #f0f3f8;
-  --border: rgba(0, 0, 0, 0.08);
+  --border: rgba(0, 0, 0, 0.1);
   --text: #0f172a;
-  --muted: #64748b;
-  --green: #3b82f6;
-  --green-soft: rgba(59, 130, 246, 0.12);
-  --accent2: #10b981;
-  --accent2-soft: rgba(16, 185, 129, 0.12);
-  --blue: #3b82f6;
-  --red: #ef4444;
-  --yellow: #f59e0b;
+  --muted: #475569;
+  --green: #2563eb;
+  --green-soft: rgba(37, 99, 235, 0.12);
+  --accent2: #047857;
+  --accent2-soft: rgba(4, 120, 87, 0.12);
+  --blue: #2563eb;
+  --red: #dc2626;
+  --yellow: #b45309;
   --shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
 }
 
@@ -70,6 +70,17 @@ input {
   align-items: center;
   gap: 0.85rem;
   margin-bottom: 0.5rem;
+}
+
+.brand-home-link {
+  text-decoration: none;
+  color: inherit;
+}
+
+.brand-home-link:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
+  border-radius: 12px;
 }
 
 .brand-mark {
@@ -219,6 +230,7 @@ input {
 }
 
 .quick-panel h1,
+.section-head h1,
 .section-head h2 {
   margin: 0;
   line-height: 1.1;
@@ -1838,8 +1850,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--muted);
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   cursor: pointer;
   display: inline-flex;
@@ -1860,6 +1872,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   cursor: pointer;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  min-width: 44px;
+  min-height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2232,8 +2246,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text);
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   cursor: pointer;
   display: inline-flex;
@@ -3252,6 +3266,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .media-card img,
 .media-card video {
   width: 100%;
+  aspect-ratio: 4 / 3;
   display: block;
   object-fit: contain;
   background: #000;
@@ -5412,6 +5427,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .rpe-select:focus {
   outline: none;
   border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
 }
 
 
@@ -5785,4 +5801,158 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .welcome-checkbox-row input[type="checkbox"] {
   accent-color: #f43f5e;
   cursor: pointer;
+}
+
+/* ==================== ACCESSIBILITY, TOASTS & NOTIFICATIONS ==================== */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.noscript-banner {
+  margin: 1rem auto;
+  max-width: 720px;
+  padding: 1rem 1.25rem;
+  border-radius: 14px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--text);
+  font-weight: 600;
+  text-align: center;
+}
+
+.set-badge:focus-visible,
+.panel-header-toggle:focus-visible,
+#profileToggle:focus-visible,
+.plate-calc-inline-btn:focus-visible,
+.mobile-icon-btn:focus-visible,
+.theme-toggle-btn:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.app-toast {
+  position: fixed;
+  bottom: 5rem;
+  left: 50%;
+  transform: translate(-50%, 16px);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 1.15rem;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  z-index: 10050;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  max-width: 92vw;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.app-toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.app-toast-error { border-color: var(--red); }
+.app-toast-warning { border-color: var(--yellow); }
+.app-toast-success { border-color: var(--accent2); }
+.app-toast-info { border-color: var(--green); }
+
+.notif-popover {
+  position: fixed;
+  width: min(320px, 92vw);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  z-index: 950;
+  display: none;
+  overflow: hidden;
+}
+
+.notif-popover.open {
+  display: block;
+}
+
+.notif-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.notif-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 1.2rem;
+  cursor: pointer;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+}
+
+.notif-popover-list {
+  padding: 0.65rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.notif-item-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--green);
+}
+
+.notif-item-detail {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-top: 0.15rem;
+}
+
+@media (max-width: 360px) {
+  .main-content,
+  .sidebar {
+    padding: 0.65rem;
+  }
+
+  .panel {
+    padding: 0.9rem;
+    border-radius: 14px;
+  }
+
+  .calendar-grid {
+    gap: 0.3rem;
+  }
+
+  .day-tile {
+    padding: 0.45rem 0.2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -358,6 +358,12 @@ const PlateCalculator = (() => {
   ];
 
   function calculatePlates(targetWeight, barWeight = 20) {
+    if (!Number.isFinite(targetWeight) || !Number.isFinite(barWeight)) {
+      return { error: 'Please enter valid numeric weights.', plates: [], perSide: 0 };
+    }
+    if (targetWeight > 2000) {
+      return { error: 'Target weight cannot exceed 2000 kg.', plates: [], perSide: 0 };
+    }
     let perSide = (targetWeight - barWeight) / 2;
     if (perSide < 0) return { error: `Target weight must be greater than bar weight (${barWeight} kg)`, plates: [], perSide: 0 };
     
@@ -403,25 +409,28 @@ const PlateCalculator = (() => {
     const modal = document.createElement('div');
     modal.id = 'plateCalcModal';
     modal.className = 'modal-overlay tools-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'plateCalcModalTitle');
     modal.innerHTML = `
       <div class="modal-content tools-modal-content" style="max-width:480px;">
         <div class="tools-modal-header">
-          <h3>🏋️ Plate Calculator</h3>
-          <button class="close-modal-btn" id="closePlateCalcBtn">&times;</button>
+          <h3 id="plateCalcModalTitle">🏋️ Plate Calculator</h3>
+          <button type="button" class="close-modal-btn" id="closePlateCalcBtn" aria-label="Close plate calculator">&times;</button>
         </div>
         <div class="tools-modal-body">
           <div class="tools-input-group">
-            <label>Target Weight (kg)</label>
-            <input type="number" id="plateTargetWeight" class="field-input" placeholder="e.g. 100" min="0" step="0.5" />
+            <label for="plateTargetWeight">Target Weight (kg)</label>
+            <input type="number" id="plateTargetWeight" class="field-input" placeholder="e.g. 100" min="0" max="2000" step="0.5" />
           </div>
           <div class="tools-input-group">
-            <label>Bar Type</label>
+            <label for="plateBarType">Bar Type</label>
             <select id="plateBarType" class="field-input">
               ${BAR_WEIGHTS.map(b => `<option value="${b.weight}" ${b.weight === 20 ? 'selected' : ''}>${b.label}</option>`).join('')}
             </select>
           </div>
-          <button class="primary-btn tools-calc-btn" id="calcPlatesBtn" style="width:100%;">Calculate Plates</button>
-          <div id="plateResult" class="tools-result"></div>
+          <button type="button" class="primary-btn tools-calc-btn" id="calcPlatesBtn" style="width:100%;">Calculate Plates</button>
+          <div id="plateResult" class="tools-result" aria-live="polite"></div>
         </div>
 
         <div class="tools-divider"></div>
@@ -429,11 +438,11 @@ const PlateCalculator = (() => {
           <h4 style="margin:0 0 0.75rem; color: var(--green);">🔥 Warmup Ladder Generator</h4>
           <p class="muted-text" style="font-size:0.78rem; margin-bottom: 0.75rem;">Generates a progressive warmup ramp to your working weight.</p>
           <div class="tools-input-group">
-            <label>Working Weight (kg)</label>
-            <input type="number" id="warmupTargetWeight" class="field-input" placeholder="e.g. 100" min="0" step="0.5" />
+            <label for="warmupTargetWeight">Working Weight (kg)</label>
+            <input type="number" id="warmupTargetWeight" class="field-input" placeholder="e.g. 100" min="0" max="2000" step="0.5" />
           </div>
-          <button class="primary-btn tools-calc-btn" id="calcWarmupBtn" style="width:100%; background: var(--accent2);">Generate Warmup</button>
-          <div id="warmupResult" class="tools-result"></div>
+          <button type="button" class="primary-btn tools-calc-btn" id="calcWarmupBtn" style="width:100%; background: var(--accent2);">Generate Warmup</button>
+          <div id="warmupResult" class="tools-result" aria-live="polite"></div>
         </div>
       </div>
     `;
@@ -448,14 +457,15 @@ const PlateCalculator = (() => {
       const bar = parseFloat(document.getElementById('plateBarType').value);
       const resultDiv = document.getElementById('plateResult');
 
-      if (!target || target <= 0) {
-        resultDiv.innerHTML = '<p class="tools-error">Please enter a valid target weight.</p>';
+      if (!Number.isFinite(target) || target <= 0 || target > 2000) {
+        resultDiv.innerHTML = '<p class="tools-error">Please enter a valid target weight between 0.5 and 2000 kg.</p>';
         return;
       }
 
       const result = calculatePlates(target, bar);
       if (result.error) {
-        resultDiv.innerHTML = `<p class="tools-error">${result.error}</p>`;
+        const safeErr = typeof window.escapeHtml === 'function' ? window.escapeHtml(result.error) : result.error;
+        resultDiv.innerHTML = `<p class="tools-error">${safeErr}</p>`;
         if (result.plates.length) resultDiv.innerHTML += renderPlateVisual(result.plates);
         return;
       }
@@ -477,8 +487,8 @@ const PlateCalculator = (() => {
     document.getElementById('calcWarmupBtn').addEventListener('click', () => {
       const working = parseFloat(document.getElementById('warmupTargetWeight').value);
       const resultDiv = document.getElementById('warmupResult');
-      if (!working || working <= 0) {
-        resultDiv.innerHTML = '<p class="tools-error">Please enter a valid working weight.</p>';
+      if (!Number.isFinite(working) || working <= 0 || working > 2000) {
+        resultDiv.innerHTML = '<p class="tools-error">Please enter a valid working weight between 0.5 and 2000 kg.</p>';
         return;
       }
       resultDiv.innerHTML = WarmupGenerator.generate(working);
@@ -580,7 +590,7 @@ const WarmupGenerator = (() => {
 const StrengthEngine = (() => {
   // Brzycki Formula: 1RM = w / (1.0278 − 0.0278 × r)
   function brzycki1RM(weight, reps) {
-    if (reps <= 0 || weight <= 0) return 0;
+    if (!Number.isFinite(weight) || !Number.isFinite(reps) || reps <= 0 || weight <= 0 || weight > 5000) return 0;
     if (reps === 1) return weight;
     if (reps > 36) return weight; // formula breaks down
     return Math.round(weight / (1.0278 - 0.0278 * reps) * 10) / 10;
@@ -588,14 +598,14 @@ const StrengthEngine = (() => {
 
   // Epley Formula: 1RM = w × (1 + r/30)
   function epley1RM(weight, reps) {
-    if (reps <= 0 || weight <= 0) return 0;
+    if (!Number.isFinite(weight) || !Number.isFinite(reps) || reps <= 0 || weight <= 0 || weight > 5000) return 0;
     if (reps === 1) return weight;
-    return Math.round(weight * (1 + reps / 30) * 10) / 10;
+    return Math.round(weight * (1 + Math.min(reps, 200) / 30) * 10) / 10;
   }
 
   // Average of both
   function estimated1RM(weight, reps) {
-    if (reps <= 0 || weight <= 0) return 0;
+    if (!Number.isFinite(weight) || !Number.isFinite(reps) || reps <= 0 || weight <= 0 || weight > 5000) return 0;
     if (reps === 1) return weight;
     return Math.round(((brzycki1RM(weight, reps) + epley1RM(weight, reps)) / 2) * 10) / 10;
   }
@@ -603,6 +613,7 @@ const StrengthEngine = (() => {
   // DOTS Score for powerlifting (unisex simplified)
   // Coefficients for males (simplified)
   function dotsScore(bodyWeight, total, isMale = true) {
+    if (!Number.isFinite(bodyWeight) || !Number.isFinite(total) || bodyWeight <= 0 || total <= 0) return 0;
     // DOTS coefficients (male)
     const maleCoeffs = [-307.75076, 24.0900756, -0.1918759221, 0.0007391293, -0.000001093];
     const femaleCoeffs = [-57.96288, 13.6175032, -0.1126655495, 0.0005158568, -0.0000010706];
@@ -621,11 +632,14 @@ const StrengthEngine = (() => {
     const modal = document.createElement('div');
     modal.id = 'strengthCalcModal';
     modal.className = 'modal-overlay tools-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'strengthCalcModalTitle');
     modal.innerHTML = `
       <div class="modal-content tools-modal-content" style="max-width:480px;">
         <div class="tools-modal-header">
-          <h3>💪 Strength Calculator</h3>
-          <button class="close-modal-btn" id="closeStrengthCalcBtn">&times;</button>
+          <h3 id="strengthCalcModalTitle">💪 Strength Calculator</h3>
+          <button type="button" class="close-modal-btn" id="closeStrengthCalcBtn" aria-label="Close strength calculator">&times;</button>
         </div>
 
         <div class="tools-modal-body">
@@ -633,16 +647,16 @@ const StrengthEngine = (() => {
           <p class="muted-text" style="font-size:0.78rem; margin-bottom: 0.75rem;">Calculate your estimated one-rep max from any set.</p>
           <div style="display:flex; gap:0.5rem;">
             <div class="tools-input-group" style="flex:1">
-              <label>Weight (kg)</label>
-              <input type="number" id="e1rmWeight" class="field-input" placeholder="80" min="0" step="0.5" />
+              <label for="e1rmWeight">Weight (kg)</label>
+              <input type="number" id="e1rmWeight" class="field-input" placeholder="80" min="0" max="2000" step="0.5" />
             </div>
             <div class="tools-input-group" style="flex:1">
-              <label>Reps</label>
+              <label for="e1rmReps">Reps</label>
               <input type="number" id="e1rmReps" class="field-input" placeholder="8" min="1" max="36" step="1" />
             </div>
           </div>
-          <button class="primary-btn tools-calc-btn" id="calcE1rmBtn" style="width:100%;">Calculate 1RM</button>
-          <div id="e1rmResult" class="tools-result"></div>
+          <button type="button" class="primary-btn tools-calc-btn" id="calcE1rmBtn" style="width:100%;">Calculate 1RM</button>
+          <div id="e1rmResult" class="tools-result" aria-live="polite"></div>
         </div>
 
         <div class="tools-divider"></div>
@@ -652,33 +666,33 @@ const StrengthEngine = (() => {
           <p class="muted-text" style="font-size:0.78rem; margin-bottom: 0.75rem;">Enter your best lifts to get your Big 3 total and DOTS score.</p>
           <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
             <div class="tools-input-group" style="flex:1; min-width:80px;">
-              <label>Squat (kg)</label>
-              <input type="number" id="dotsSquat" class="field-input" placeholder="140" min="0" step="0.5" />
+              <label for="dotsSquat">Squat (kg)</label>
+              <input type="number" id="dotsSquat" class="field-input" placeholder="140" min="0" max="2000" step="0.5" />
             </div>
             <div class="tools-input-group" style="flex:1; min-width:80px;">
-              <label>Bench (kg)</label>
-              <input type="number" id="dotsBench" class="field-input" placeholder="100" min="0" step="0.5" />
+              <label for="dotsBench">Bench (kg)</label>
+              <input type="number" id="dotsBench" class="field-input" placeholder="100" min="0" max="2000" step="0.5" />
             </div>
             <div class="tools-input-group" style="flex:1; min-width:80px;">
-              <label>Deadlift (kg)</label>
-              <input type="number" id="dotsDeadlift" class="field-input" placeholder="180" min="0" step="0.5" />
+              <label for="dotsDeadlift">Deadlift (kg)</label>
+              <input type="number" id="dotsDeadlift" class="field-input" placeholder="180" min="0" max="2000" step="0.5" />
             </div>
           </div>
           <div style="display:flex; gap:0.5rem;">
             <div class="tools-input-group" style="flex:1">
-              <label>Body Weight (kg)</label>
-              <input type="number" id="dotsBodyWeight" class="field-input" placeholder="80" min="30" step="0.5" />
+              <label for="dotsBodyWeight">Body Weight (kg)</label>
+              <input type="number" id="dotsBodyWeight" class="field-input" placeholder="80" min="30" max="400" step="0.5" />
             </div>
             <div class="tools-input-group" style="flex:1">
-              <label>Gender</label>
+              <label for="dotsGender">Gender</label>
               <select id="dotsGender" class="field-input">
                 <option value="male" selected>Male</option>
                 <option value="female">Female</option>
               </select>
             </div>
           </div>
-          <button class="primary-btn tools-calc-btn" id="calcDotsBtn" style="width:100%; background: var(--yellow); color: #0b0f16;">Calculate DOTS</button>
-          <div id="dotsResult" class="tools-result"></div>
+          <button type="button" class="primary-btn tools-calc-btn" id="calcDotsBtn" style="width:100%; background: var(--yellow); color: #0b0f16;">Calculate DOTS</button>
+          <div id="dotsResult" class="tools-result" aria-live="polite"></div>
         </div>
       </div>
     `;
@@ -688,12 +702,14 @@ const StrengthEngine = (() => {
     modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('active'); });
 
     document.getElementById('calcE1rmBtn').addEventListener('click', () => {
-      const w = parseFloat(document.getElementById('e1rmWeight').value);
-      const r = parseInt(document.getElementById('e1rmReps').value);
+      const wRaw = document.getElementById('e1rmWeight').value;
+      const rRaw = document.getElementById('e1rmReps').value;
+      const w = parseFloat(wRaw);
+      const r = Number(rRaw);
       const resultDiv = document.getElementById('e1rmResult');
 
-      if (!w || w <= 0 || !r || r <= 0) {
-        resultDiv.innerHTML = '<p class="tools-error">Enter valid weight and reps.</p>';
+      if (!Number.isFinite(w) || w <= 0 || w > 2000 || !Number.isInteger(r) || r <= 0 || r > 100) {
+        resultDiv.innerHTML = '<p class="tools-error">Enter valid positive weight (≤ 2000 kg) and whole-number reps (1–100).</p>';
         return;
       }
 
@@ -726,15 +742,22 @@ const StrengthEngine = (() => {
     });
 
     document.getElementById('calcDotsBtn').addEventListener('click', () => {
-      const sq = parseFloat(document.getElementById('dotsSquat').value) || 0;
-      const bp = parseFloat(document.getElementById('dotsBench').value) || 0;
-      const dl = parseFloat(document.getElementById('dotsDeadlift').value) || 0;
+      const sqVal = document.getElementById('dotsSquat').value.trim();
+      const bpVal = document.getElementById('dotsBench').value.trim();
+      const dlVal = document.getElementById('dotsDeadlift').value.trim();
+      const sq = sqVal === '' ? 0 : parseFloat(sqVal);
+      const bp = bpVal === '' ? 0 : parseFloat(bpVal);
+      const dl = dlVal === '' ? 0 : parseFloat(dlVal);
       const bw = parseFloat(document.getElementById('dotsBodyWeight').value);
       const gender = document.getElementById('dotsGender').value;
       const resultDiv = document.getElementById('dotsResult');
 
-      if (!bw || bw <= 0) {
-        resultDiv.innerHTML = '<p class="tools-error">Enter your body weight.</p>';
+      if (!Number.isFinite(bw) || bw < 20 || bw > 400) {
+        resultDiv.innerHTML = '<p class="tools-error">Enter a valid body weight between 20 and 400 kg.</p>';
+        return;
+      }
+      if (!Number.isFinite(sq) || sq < 0 || sq > 2000 || !Number.isFinite(bp) || bp < 0 || bp > 2000 || !Number.isFinite(dl) || dl < 0 || dl > 2000) {
+        resultDiv.innerHTML = '<p class="tools-error">Enter valid non-negative lift weights (≤ 2000 kg).</p>';
         return;
       }
 
@@ -876,15 +899,24 @@ function exportHistoryToCSV() {
     return;
   }
 
-  const csvContent = rows.map(row => row.map(cell => {
-    const str = String(cell);
-    return str.includes(',') || str.includes('"') ? `"${str.replace(/"/g, '""')}"` : str;
-  }).join(',')).join('\n');
+  const formatCell = typeof window.sanitizeCsvCell === 'function'
+    ? window.sanitizeCsvCell
+    : (cell) => {
+        let str = String(cell ?? '');
+        if (/^[=+\-@\t\r]/.test(str)) str = "'" + str;
+        return str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')
+          ? `"${str.replace(/"/g, '""')}"`
+          : str;
+      };
+
+  const csvContent = '\uFEFF' + rows.map(row => row.map(formatCell).join(',')).join('\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const stamp = new Date().toISOString().split('T')[0];
+  const stamp = typeof window.getLocalDateStr === 'function'
+    ? window.getLocalDateStr()
+    : new Date().toISOString().split('T')[0];
   a.href = url;
   a.download = `deadryx-history-${stamp}.csv`;
   document.body.appendChild(a);
@@ -903,17 +935,17 @@ function createToolsFAB() {
   fab.className = 'tools-fab-container';
   fab.innerHTML = `
     <div class="tools-fab-menu" id="toolsFabMenu">
-      <button class="tools-fab-item" id="fabPlateCalc" title="Plate Calculator">
+      <button type="button" class="tools-fab-item" id="fabPlateCalc" title="Plate Calculator" aria-label="Open Plate Calculator">
         <span>🏋️</span> Plates
       </button>
-      <button class="tools-fab-item" id="fabStrengthCalc" title="1RM & DOTS Calculator">
+      <button type="button" class="tools-fab-item" id="fabStrengthCalc" title="1RM & DOTS Calculator" aria-label="Open 1RM and DOTS Strength Calculator">
         <span>💪</span> 1RM
       </button>
-      <button class="tools-fab-item" id="fabCSVExport" title="Export to CSV">
+      <button type="button" class="tools-fab-item" id="fabCSVExport" title="Export to CSV" aria-label="Export workout history to CSV">
         <span>📊</span> CSV
       </button>
     </div>
-    <button class="tools-fab-trigger" id="toolsFabTrigger" title="Pro Tools">
+    <button type="button" class="tools-fab-trigger" id="toolsFabTrigger" title="Pro Tools" aria-label="Toggle Pro Tools menu" aria-expanded="false">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
     </button>
   `;
@@ -923,13 +955,15 @@ function createToolsFAB() {
   const menu = document.getElementById('toolsFabMenu');
 
   trigger.addEventListener('click', () => {
-    fab.classList.toggle('open');
+    const isOpen = fab.classList.toggle('open');
+    trigger.setAttribute('aria-expanded', String(isOpen));
   });
 
   // Close when clicking outside
   document.addEventListener('click', e => {
     if (!fab.contains(e.target)) {
       fab.classList.remove('open');
+      trigger.setAttribute('aria-expanded', 'false');
     }
   });
 

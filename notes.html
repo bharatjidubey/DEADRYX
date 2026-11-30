@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -10,7 +10,7 @@
   <meta http-equiv="X-Content-Type-Options" content="nosniff" />
   <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=()" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com https://accounts.google.com https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://*.googleusercontent.com https://*.google.com data: blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com https://apis.google.com https://oauth2.googleapis.com https://*.googleapis.com; frame-src https://accounts.google.com https://content.googleapis.com;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://apis.google.com https://accounts.google.com https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' https://*.googleusercontent.com https://*.google.com data: blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com https://apis.google.com https://oauth2.googleapis.com https://*.googleapis.com; frame-src https://accounts.google.com https://content.googleapis.com; object-src 'none'; base-uri 'self';" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
@@ -47,16 +47,19 @@
   </style>
 </head>
 <body>
+  <noscript>
+    <div class="noscript-banner">DEADRYX Exercise Notes work offline in your browser and require JavaScript to be enabled.</div>
+  </noscript>
   <div class="app-shell analysis-shell">
 
     <!-- Mobile Header -->
     <header class="mobile-header">
-      <div class="brand" style="margin:0;">
+      <a href="index.html" class="brand brand-home-link" style="margin:0;">
         <div class="brand-mark" style="width: 38px; height: 38px; border-radius: 10px;">
-          <img src="logo.png" alt="DEADRYX Logo" width="48" height="48" loading="eager">
+          <img src="logo-96.png" alt="DEADRYX Logo" width="38" height="38" loading="eager">
         </div>
         <div><p class="brand-name" style="font-size: 1.1rem;">DEADRYX</p></div>
-      </div>
+      </a>
       <div class="header-actions-group">
         <button class="mobile-icon-btn" aria-label="Notifications">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
@@ -73,11 +76,13 @@
 
     <aside class="sidebar analysis-sidebar" id="appSidebar">
       <div class="brand">
-        <div class="brand-mark"><img src="logo.png" alt="DEADRYX Logo" width="48" height="48" loading="eager"></div>
-        <div style="flex: 1;">
-          <p class="brand-name">DEADRYX</p>
-          <p class="brand-subtitle">Strength dashboard</p>
-        </div>
+        <a href="index.html" class="brand-home-link" style="flex: 1; min-width: 0;">
+          <div class="brand-mark"><img src="logo-96.png" alt="DEADRYX Logo" width="48" height="48" loading="eager"></div>
+          <div style="flex: 1;">
+            <p class="brand-name">DEADRYX</p>
+            <p class="brand-subtitle">Strength dashboard</p>
+          </div>
+        </a>
         <button class="theme-toggle-btn" aria-label="Toggle theme"></button>
       </div>
 
@@ -114,7 +119,7 @@
             <h3 style="font-size: 1.1rem; font-weight: 500;">Form & Cues</h3>
             <button id="editNotesBtn" class="primary-btn">Edit Notes</button>
           </div>
-          <textarea id="notesArea" class="notes-textarea" disabled placeholder="Write your specific form cues, seat heights, and personal notes here..."></textarea>
+          <textarea id="notesArea" class="notes-textarea" maxlength="20000" aria-label="Exercise form cues and personal notes" disabled placeholder="Write your specific form cues, seat heights, and personal notes here..."></textarea>
         </div>
       </section>
     </main>
@@ -140,9 +145,9 @@
     </nav>
   </div>
 
-  <script src="notes.js"></script>
+  <script src="notes.js" defer></script>
   <!-- Google Drive Sync Integration -->
-  <script src="gdrive-sync.js"></script>
+  <script src="gdrive-sync.js" defer></script>
   <script async defer src="https://apis.google.com/js/api.js" onload="gapiLoaded()"></script>
   <script async defer src="https://accounts.google.com/gsi/client" onload="gisLoaded()"></script>
 </body>

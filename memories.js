@@ -295,7 +295,8 @@ const renderTimeline = async () => {
 
       const safeDateStr = (typeof window.escapeHtml === 'function')
         ? window.escapeHtml(item.dateStr || '')
-        : String(item.dateStr || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        : String(item.dateStr || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      const safeId = Number.isFinite(Number(item.id)) ? Number(item.id) : 0;
 
       const mediaNode = item.type === 'video'
         ? `<video src="${fileUrl}" controls preload="metadata"></video>`
@@ -303,7 +304,7 @@ const renderTimeline = async () => {
 
       card.innerHTML = `
         ${mediaNode}
-        <button type="button" class="media-delete-btn" title="Delete memory" data-id="${item.id}" aria-label="Delete memory">&times;</button>
+        <button type="button" class="media-delete-btn" title="Delete memory" data-id="${safeId}" aria-label="Delete memory">&times;</button>
         <div class="media-timestamp">${safeDateStr}</div>
       `;
 
@@ -354,6 +355,35 @@ window.MemoriesDB = {
   renderTimeline
 };
 
+/**
+ * Inspect leading file header bytes (magic signature) so renamed executables or
+ * spoofed MIME types cannot pass validation as PNG, JPEG, or MP4 media.
+ */
+async function verifyMediaMagicBytes(file) {
+  try {
+    const slice = file.slice(0, 12);
+    const buf = await slice.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    if (bytes.length < 3) return false;
+
+    if (file.type === 'image/png') {
+      const pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+      return bytes.length >= 8 && pngSig.every((b, i) => bytes[i] === b);
+    }
+    if (file.type === 'image/jpeg') {
+      return bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF;
+    }
+    if (file.type === 'video/mp4') {
+      // ISO Base Media File Format: 'ftyp' box marker at offset 4..7
+      return bytes.length >= 8 &&
+        bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   try {
     await initDB();
@@ -367,6 +397,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     uploadInput.addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
+
+      if (file.size <= 0) {
+        showUploadToast('error', 'Empty File', 'The selected file is 0 bytes and cannot be uploaded.');
+        uploadInput.value = '';
+        return;
+      }
 
       const validTypes = ['image/png', 'image/jpeg', 'video/mp4'];
       if (!validTypes.includes(file.type)) {
@@ -383,6 +419,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (file.size > maxSize) {
         const fileSizeMB = (file.size / (1024 * 1024)).toFixed(1);
         showUploadToast('error', 'File Too Large', `Max ${maxSizeMB} MB allowed. Yours: ${fileSizeMB} MB`);
+        uploadInput.value = '';
+        return;
+      }
+
+      const hasValidSignature = await verifyMediaMagicBytes(file);
+      if (!hasValidSignature) {
+        showUploadToast('error', 'Invalid File Content', 'File signature does not match a valid PNG, JPEG, or MP4.');
         uploadInput.value = '';
         return;
       }

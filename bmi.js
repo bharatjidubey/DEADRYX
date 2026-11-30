@@ -6,45 +6,77 @@ const BMI_TARGET_KEY = "deadryx-bmi-target-v1";
 
 // ============ STORAGE ============
 function loadBMIHistory() {
-  try { return JSON.parse(localStorage.getItem(BMI_HISTORY_KEY)) || []; }
-  catch { return []; }
+  try {
+    const raw = (typeof window.safeStorageGet === "function")
+      ? window.safeStorageGet(BMI_HISTORY_KEY)
+      : localStorage.getItem(BMI_HISTORY_KEY);
+    return JSON.parse(raw) || [];
+  } catch { return []; }
 }
 function saveBMIHistory(arr) {
-  localStorage.setItem(BMI_HISTORY_KEY, JSON.stringify(arr));
+  const val = JSON.stringify(arr);
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(BMI_HISTORY_KEY, val);
+  else localStorage.setItem(BMI_HISTORY_KEY, val);
 }
 function loadBMIProfile() {
-  try { return JSON.parse(localStorage.getItem(BMI_PROFILE_KEY)) || {}; }
-  catch { return {}; }
+  try {
+    const raw = (typeof window.safeStorageGet === "function")
+      ? window.safeStorageGet(BMI_PROFILE_KEY)
+      : localStorage.getItem(BMI_PROFILE_KEY);
+    return JSON.parse(raw) || {};
+  } catch { return {}; }
 }
 function saveBMIProfile(p) {
-  localStorage.setItem(BMI_PROFILE_KEY, JSON.stringify(p));
+  const val = JSON.stringify(p);
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(BMI_PROFILE_KEY, val);
+  else localStorage.setItem(BMI_PROFILE_KEY, val);
 }
 function loadBMITarget() {
-  try { return JSON.parse(localStorage.getItem(BMI_TARGET_KEY)) || null; }
-  catch { return null; }
+  try {
+    const raw = (typeof window.safeStorageGet === "function")
+      ? window.safeStorageGet(BMI_TARGET_KEY)
+      : localStorage.getItem(BMI_TARGET_KEY);
+    return JSON.parse(raw) || null;
+  } catch { return null; }
 }
 function saveBMITarget(t) {
-  localStorage.setItem(BMI_TARGET_KEY, JSON.stringify(t));
+  const val = JSON.stringify(t);
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(BMI_TARGET_KEY, val);
+  else localStorage.setItem(BMI_TARGET_KEY, val);
 }
 
 // ============ CONVERSIONS ============
+function safeBMIEscape(val) {
+  if (typeof window.escapeHtml === "function") return window.escapeHtml(val);
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function toKg(weight, unit) {
   const w = parseFloat(weight);
-  if (!w || w <= 0) return 0;
+  if (!Number.isFinite(w) || w <= 0) return 0;
   return unit === "lbs" ? w * 0.453592 : w;
 }
 function toMeters(height, unit, inches = 0) {
   const h = parseFloat(height);
-  const i = parseFloat(inches) || 0;
+  const i = inches === "" || inches === null || inches === undefined ? 0 : parseFloat(inches);
+  if (!Number.isFinite(h) || h <= 0 || !Number.isFinite(i) || i < 0) return 0;
   if (unit === "cm") return h / 100;
-  if (unit === "ft") return ((h * 12) + i) * 0.0254;
+  if (unit === "ft") {
+    if (i >= 12) return 0;
+    return ((h * 12) + i) * 0.0254;
+  }
   if (unit === "in") return h * 0.0254;
   return 0;
 }
 
 // ============ BMI CALC ============
 function calculateBMI(weightKg, heightM) {
-  if (!weightKg || !heightM) return 0;
+  if (!Number.isFinite(weightKg) || !Number.isFinite(heightM) || weightKg <= 0 || heightM <= 0) return 0;
   return weightKg / (heightM * heightM);
 }
 
@@ -136,9 +168,10 @@ function renderBMIPanel() {
   const label = info ? info.category.label : "Healthy";
 
   // Weight, body fat, and muscle mass defaults or stored values
-  const weightStr = latest ? `${(latest.weightKg * (profile.weightUnit === "lbs" ? 2.20462 : 1)).toFixed(1)} ${profile.weightUnit || "kg"}` : "--";
-  const bodyFatStr = profile.bodyFat ? `${profile.bodyFat}%` : "--";
-  const muscleMassStr = profile.muscleMass ? `${profile.muscleMass} kg` : "--";
+  const unitLabel = profile.weightUnit === "lbs" ? "lbs" : "kg";
+  const weightStr = latest ? `${(latest.weightKg * (unitLabel === "lbs" ? 2.20462 : 1)).toFixed(1)} ${unitLabel}` : "--";
+  const bodyFatStr = profile.bodyFat ? `${safeBMIEscape(profile.bodyFat)}%` : "--";
+  const muscleMassStr = profile.muscleMass ? `${safeBMIEscape(profile.muscleMass)} kg` : "--";
 
   panel.innerHTML = `
     <div class="body-overview-header">
@@ -149,7 +182,7 @@ function renderBMIPanel() {
     <!-- Circular SVG Progress Gauge -->
     <div class="bmi-gauge-container">
       <div class="bmi-gauge-circle">
-        <svg width="130" height="130" viewBox="0 0 120 120">
+        <svg width="130" height="130" viewBox="0 0 120 120" aria-hidden="true">
           <circle cx="60" cy="60" r="50" class="gauge-track" stroke="rgba(255,255,255,0.03)" stroke-width="8" fill="transparent" />
           <circle cx="60" cy="60" r="50" class="gauge-fill" stroke="${color}" stroke-width="8" fill="transparent"
             stroke-dasharray="${dashArray}" stroke-dashoffset="${dashOffset}" stroke-linecap="round" transform="rotate(-90 60 60)" />
@@ -179,17 +212,17 @@ function renderBMIPanel() {
     </div>
 
     <!-- Update Button -->
-    <button class="update-metrics-btn" id="updateMetricsBtn">Update Metrics</button>
+    <button type="button" class="update-metrics-btn" id="updateMetricsBtn">Update Metrics</button>
 
     <!-- Collapsible Input Fields -->
     <div class="bmi-inputs-collapsible" id="bmiInputsCollapsible">
       <div class="bmi-inputs-inner">
         <div class="bmi-row">
-          <label>Weight</label>
+          <label for="bmiWeight">Weight</label>
           <div class="bmi-input-group">
-            <input type="number" id="bmiWeight" step="0.1" placeholder="Weight"
-              value="${profile.weight || ''}" class="bmi-input">
-            <select id="bmiWeightUnit" class="bmi-select">
+            <input type="number" id="bmiWeight" min="10" max="1100" step="0.1" placeholder="Weight"
+              value="${safeBMIEscape(profile.weight || '')}" class="bmi-input">
+            <select id="bmiWeightUnit" class="bmi-select" aria-label="Weight unit">
               <option value="kg" ${profile.weightUnit !== "lbs" ? "selected" : ""}>kg</option>
               <option value="lbs" ${profile.weightUnit === "lbs" ? "selected" : ""}>lbs</option>
             </select>
@@ -197,14 +230,14 @@ function renderBMIPanel() {
         </div>
 
         <div class="bmi-row">
-          <label>Height</label>
+          <label for="bmiHeight">Height</label>
           <div class="bmi-input-group" id="heightGroup">
-            <input type="number" id="bmiHeight" step="0.1" placeholder="Height"
-              value="${profile.height || ''}" class="bmi-input">
-            <input type="number" id="bmiHeightIn" step="1" placeholder="in"
-              value="${profile.heightInches || ''}" class="bmi-input bmi-input-in"
+            <input type="number" id="bmiHeight" min="1" max="300" step="0.1" placeholder="Height"
+              value="${safeBMIEscape(profile.height || '')}" class="bmi-input">
+            <input type="number" id="bmiHeightIn" min="0" max="11.9" step="0.5" placeholder="in" aria-label="Height inches"
+              value="${safeBMIEscape(profile.heightInches || '')}" class="bmi-input bmi-input-in"
               style="${profile.heightUnit === 'ft' ? '' : 'display:none;'}">
-            <select id="bmiHeightUnit" class="bmi-select">
+            <select id="bmiHeightUnit" class="bmi-select" aria-label="Height unit">
               <option value="cm" ${profile.heightUnit === "cm" ? "selected" : ""}>cm</option>
               <option value="ft" ${profile.heightUnit === "ft" ? "selected" : ""}>ft+in</option>
               <option value="in" ${profile.heightUnit === "in" ? "selected" : ""}>in</option>
@@ -214,27 +247,27 @@ function renderBMIPanel() {
 
         <div class="bmi-row-half-group">
           <div class="bmi-row">
-            <label>Body Fat %</label>
-            <input type="number" id="bmiBodyFat" step="0.1" placeholder="e.g. 12"
-              value="${profile.bodyFat || ''}" class="bmi-input">
+            <label for="bmiBodyFat">Body Fat %</label>
+            <input type="number" id="bmiBodyFat" min="1" max="75" step="0.1" placeholder="e.g. 12"
+              value="${safeBMIEscape(profile.bodyFat || '')}" class="bmi-input">
           </div>
           <div class="bmi-row">
-            <label>Muscle Mass (kg)</label>
-            <input type="number" id="bmiMuscleMass" step="0.1" placeholder="e.g. 62"
-              value="${profile.muscleMass || ''}" class="bmi-input">
+            <label for="bmiMuscleMass">Muscle Mass (kg)</label>
+            <input type="number" id="bmiMuscleMass" min="1" max="250" step="0.1" placeholder="e.g. 62"
+              value="${safeBMIEscape(profile.muscleMass || '')}" class="bmi-input">
           </div>
         </div>
 
         <div class="bmi-row-half-group">
           <div class="bmi-row">
-            <label>Age</label>
-            <input type="number" id="bmiAge" min="5" max="100" placeholder="Age"
-              value="${profile.age || ''}" class="bmi-input">
+            <label for="bmiAge">Age</label>
+            <input type="number" id="bmiAge" min="5" max="120" step="1" placeholder="Age"
+              value="${safeBMIEscape(profile.age || '')}" class="bmi-input">
           </div>
           <div class="bmi-row">
-            <label>Target (kg)</label>
-            <input type="number" id="bmiTargetWeight" step="0.1" placeholder="Target"
-              value="${target?.weight || ''}" class="bmi-input">
+            <label for="bmiTargetWeight">Target (kg)</label>
+            <input type="number" id="bmiTargetWeight" min="20" max="500" step="0.1" placeholder="Target"
+              value="${safeBMIEscape(target?.weight ?? target?.targetWeight ?? '')}" class="bmi-input">
           </div>
         </div>
 
@@ -273,13 +306,15 @@ function renderBMIPanel() {
 function renderBMIResult(latest, age, target) {
   const info = getSuggestions(latest.bmi, age, latest.heightM, latest.weightKg);
   let targetHTML = "";
-  if (target && target.weight) {
-    const diff = +(latest.weightKg - target.weight).toFixed(1);
+  const targetKg = target && (target.weight ?? target.targetWeight);
+  if (targetKg && Number.isFinite(parseFloat(targetKg))) {
+    const tVal = parseFloat(targetKg);
+    const diff = +(latest.weightKg - tVal).toFixed(1);
     const direction = diff > 0 ? "lose" : diff < 0 ? "gain" : "maintain";
     const abs = Math.abs(diff);
     targetHTML = `
       <div class="bmi-target-row" style="margin-top: 0.75rem;">
-        <span class="bmi-target-label">🎯 Target: ${target.weight} kg</span>
+        <span class="bmi-target-label">🎯 Target: ${safeBMIEscape(tVal)} kg</span>
         <span class="bmi-target-diff ${direction}">
           ${abs === 0 ? "Reached! 🏆" : `${direction} ${abs} kg`}
         </span>
@@ -747,30 +782,71 @@ function attachBMIHandlers() {
 
   if (calcBtn) {
     calcBtn.addEventListener("click", () => {
-      const weight = document.getElementById("bmiWeight").value;
+      const weight = document.getElementById("bmiWeight").value.trim();
       const weightUnit = document.getElementById("bmiWeightUnit").value;
-      const height = document.getElementById("bmiHeight").value;
-      const heightIn = document.getElementById("bmiHeightIn").value;
+      const height = document.getElementById("bmiHeight").value.trim();
+      const heightIn = document.getElementById("bmiHeightIn").value.trim();
       const heightUnitVal = document.getElementById("bmiHeightUnit").value;
-      const age = document.getElementById("bmiAge").value;
-      const targetWeight = document.getElementById("bmiTargetWeight").value;
-      const bodyFat = document.getElementById("bmiBodyFat").value;
-      const muscleMass = document.getElementById("bmiMuscleMass").value;
+      const age = document.getElementById("bmiAge").value.trim();
+      const targetWeight = document.getElementById("bmiTargetWeight").value.trim();
+      const bodyFat = document.getElementById("bmiBodyFat").value.trim();
+      const muscleMass = document.getElementById("bmiMuscleMass").value.trim();
+
+      const notifyErr = (msg) => {
+        if (typeof window.showToast === "function") window.showToast(msg, "error");
+        else alert(msg);
+      };
 
       if (!weight || !height) {
-        alert("Please enter weight and height.");
+        notifyErr("Please enter both weight and height.");
         return;
       }
 
       const weightKg = toKg(weight, weightUnit);
       const heightM = toMeters(height, heightUnitVal, heightIn);
 
-      if (!weightKg || !heightM) {
-        alert("Invalid values. Please check your inputs.");
+      if (!Number.isFinite(weightKg) || weightKg < 10 || weightKg > 500) {
+        notifyErr("Weight must be between 10 and 500 kg.");
         return;
+      }
+      if (!Number.isFinite(heightM) || heightM < 0.5 || heightM > 2.8) {
+        notifyErr("Please enter a valid positive height (0.5m – 2.8m; inches < 12 when using ft+in).");
+        return;
+      }
+      if (age !== "") {
+        const ageNum = parseFloat(age);
+        if (!Number.isFinite(ageNum) || ageNum < 5 || ageNum > 120) {
+          notifyErr("Age must be between 5 and 120.");
+          return;
+        }
+      }
+      if (bodyFat !== "") {
+        const bfNum = parseFloat(bodyFat);
+        if (!Number.isFinite(bfNum) || bfNum < 1 || bfNum > 75) {
+          notifyErr("Body fat percentage must be between 1% and 75%.");
+          return;
+        }
+      }
+      if (muscleMass !== "") {
+        const mmNum = parseFloat(muscleMass);
+        if (!Number.isFinite(mmNum) || mmNum < 1 || mmNum > 250) {
+          notifyErr("Muscle mass must be between 1 and 250 kg.");
+          return;
+        }
+      }
+      if (targetWeight !== "") {
+        const twNum = parseFloat(targetWeight);
+        if (!Number.isFinite(twNum) || twNum < 20 || twNum > 500) {
+          notifyErr("Target weight must be between 20 and 500 kg.");
+          return;
+        }
       }
 
       const bmi = calculateBMI(weightKg, heightM);
+      if (!Number.isFinite(bmi) || bmi <= 0) {
+        notifyErr("Calculated BMI is invalid. Check weight and height values.");
+        return;
+      }
 
       saveBMIProfile({
         weight, weightUnit, height, heightUnit: heightUnitVal,
@@ -782,7 +858,9 @@ function attachBMIHandlers() {
       }
 
       const history = loadBMIHistory();
-      const today = new Date().toISOString().split("T")[0];
+      const today = typeof window.getLocalDateStr === "function"
+        ? window.getLocalDateStr()
+        : new Date().toISOString().split("T")[0];
       const entry = {
         date: today,
         weightKg: +weightKg.toFixed(2),
@@ -862,3 +940,9 @@ function attachBMIHandlers() {
 
 // Initialize
 document.addEventListener("DOMContentLoaded", renderBMIPanel);
+
+window.addEventListener("storage", (e) => {
+  if (e.key === BMI_HISTORY_KEY || e.key === BMI_PROFILE_KEY || e.key === BMI_TARGET_KEY) {
+    renderBMIPanel();
+  }
+});

@@ -145,21 +145,32 @@ function loadTargets() {
 }
 
 function saveTargets(data) {
-  localStorage.setItem(TARGET_KEY, JSON.stringify(data));
+  if (typeof window.safeStorageSet === "function") {
+    window.safeStorageSet(TARGET_KEY, JSON.stringify(data));
+  } else {
+    localStorage.setItem(TARGET_KEY, JSON.stringify(data));
+  }
+}
+
+function isValidCalendarYMD(y, m, d) {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
 }
 
 function formatDeadline(stored) {
   if (!stored) return "";
   const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  // Handle YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(stored)) {
     const [y, m, d] = stored.split("-");
-    return parseInt(d, 10) + " " + months[parseInt(m, 10) - 1] + " " + y;
+    const mi = parseInt(m, 10) - 1;
+    if (months[mi]) return parseInt(d, 10) + " " + months[mi] + " " + y;
   }
-  // Handle old YYYY-MM format
   if (/^\d{4}-\d{2}$/.test(stored)) {
     const [y, m] = stored.split("-");
-    return "1 " + months[parseInt(m, 10) - 1] + " " + y;
+    const mi = parseInt(m, 10) - 1;
+    if (months[mi]) return "1 " + months[mi] + " " + y;
   }
   return stored;
 }
@@ -167,25 +178,39 @@ function formatDeadline(stored) {
 function parseDeadline(text) {
   if (!text) return "";
   const t = text.trim();
+  if (!t) return "";
   // Already YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
-  // Already YYYY-MM (old format)
-  if (/^\d{4}-\d{2}$/.test(t)) return t + "-01";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) {
+    const [y, m, d] = t.split("-").map(Number);
+    return isValidCalendarYMD(y, m, d) ? t : null;
+  }
+  // Already YYYY-MM
+  if (/^\d{4}-\d{2}$/.test(t)) {
+    const [y, m] = t.split("-").map(Number);
+    return isValidCalendarYMD(y, m, 1) ? `${t}-01` : null;
+  }
   // DD-MM-YYYY or DD/MM/YYYY
   const dmy = t.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{4})$/);
-  if (dmy) return dmy[3] + "-" + dmy[2].padStart(2, "0") + "-" + dmy[1].padStart(2, "0");
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const mon = parseInt(dmy[2], 10);
+    const yr = parseInt(dmy[3], 10);
+    return isValidCalendarYMD(yr, mon, day)
+      ? `${yr}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+      : null;
+  }
   // "25 Dec 2026" or "25 Dec, 2026"
   const months = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
   const parts = t.replace(",", "").toLowerCase().split(/\s+/);
   if (parts.length === 3) {
     const day = parseInt(parts[0], 10);
     const mi = months.indexOf(parts[1].substring(0, 3));
-    const year = parts[2];
-    if (day && mi >= 0 && /^\d{4}$/.test(year)) {
-      return year + "-" + String(mi + 1).padStart(2, "0") + "-" + String(day).padStart(2, "0");
+    const yr = parseInt(parts[2], 10);
+    if (/^\d{4}$/.test(parts[2]) && mi >= 0 && isValidCalendarYMD(yr, mi + 1, day)) {
+      return `${yr}-${String(mi + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
     }
   }
-  return t;
+  return null;
 }
 
 function renderTargetBlock() {
@@ -521,6 +546,16 @@ function renderChart(viewMode = "thisYear") {
     }
   };
 
+  if (typeof Chart === "undefined") {
+    if (progressChartCanvas) progressChartCanvas.style.display = "none";
+    if (emptyState) {
+      emptyState.textContent = "Chart library could not load offline. Please connect to the internet once or refresh to inspect graphs.";
+      emptyState.style.display = "block";
+    }
+    return;
+  }
+  if (progressChartCanvas) progressChartCanvas.style.display = "block";
+
   const ctx = progressChartCanvas.getContext("2d");
 
   const gradient = ctx.createLinearGradient(0, 0, 0, 400);
@@ -738,8 +773,25 @@ function initAnalysisPage() {
   if (saveTargetBtn) {
     saveTargetBtn.addEventListener("click", () => {
       const w = parseFloat(targetWeightInput.value);
-      const d = parseDeadline(targetDateInput.value);
-      if (!w) return;
+      const rawDate = targetDateInput.value;
+      const d = parseDeadline(rawDate);
+
+      if (!Number.isFinite(w) || w <= 0 || w > 5000) {
+        if (typeof window.showToast === "function") {
+          window.showToast("Please enter a valid target weight between 0.5 and 5000 kg.", "error");
+        } else {
+          alert("Please enter a valid target weight between 0.5 and 5000 kg.");
+        }
+        return;
+      }
+      if (d === null) {
+        if (typeof window.showToast === "function") {
+          window.showToast("Invalid deadline date. Use e.g. '25 Dec 2026' or '25/12/2026'.", "error");
+        } else {
+          alert("Invalid deadline date. Use e.g. '25 Dec 2026' or '25/12/2026'.");
+        }
+        return;
+      }
 
       const targets = loadTargets();
       if (!targets[exerciseName]) targets[exerciseName] = {};
@@ -768,7 +820,16 @@ function initAnalysisPage() {
   if (calendarBtn && hiddenPicker) {
     calendarBtn.addEventListener("click", () => {
       if (targetDateInput.disabled) return;
-      hiddenPicker.showPicker();
+      if (typeof hiddenPicker.showPicker === "function") {
+        try {
+          hiddenPicker.showPicker();
+          return;
+        } catch {
+          // Fallback to standard focus/click on restricted browsers
+        }
+      }
+      hiddenPicker.focus();
+      hiddenPicker.click();
     });
 
     hiddenPicker.addEventListener("change", () => {
@@ -778,6 +839,13 @@ function initAnalysisPage() {
     });
   }
 }
+
+window.addEventListener("storage", (e) => {
+  if (e.key === HISTORICAL_KEY || e.key === TARGET_KEY) {
+    historicalData = processHistoricalData();
+    renderChart(currentViewMode);
+  }
+});
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", initAnalysisPage);

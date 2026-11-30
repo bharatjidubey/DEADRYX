@@ -1,22 +1,114 @@
-// shared.js - Shared utilities: theme toggle, data backup, PR detection
+// shared.js - Shared utilities: safe storage, theme toggle, data backup, PR detection, modal focus trap & notices
 // Include this on ALL pages BEFORE page-specific scripts.
+
+// ================== SAFE STORAGE HELPERS ==================
+let _storageBlockedWarned = false;
+
+function isStorageAvailable() {
+  try {
+    const probeKey = "__deadryx_storage_test__";
+    localStorage.setItem(probeKey, "1");
+    localStorage.removeItem(probeKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function safeStorageGet(key, fallback = null) {
+  try {
+    const val = localStorage.getItem(key);
+    return val !== null ? val : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    if (!_storageBlockedWarned) {
+      _storageBlockedWarned = true;
+      if (typeof showToast === "function") {
+        showToast("Browser storage is full or disabled. Changes may not save offline.", "warning", 6000);
+      }
+    }
+    return false;
+  }
+}
+
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+window.isStorageAvailable = isStorageAvailable;
+window.safeStorageGet = safeStorageGet;
+window.safeStorageSet = safeStorageSet;
+window.safeStorageRemove = safeStorageRemove;
+
+// ================== LOCAL DATE & SANITIZATION HELPERS ==================
+function getLocalDateStr(dateInput = new Date()) {
+  const d = (dateInput instanceof Date) ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return "";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+window.getLocalDateStr = getLocalDateStr;
+
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeParsedJson(val) {
+  if (val === null || typeof val !== "object") return val;
+  if (Array.isArray(val)) return val.map(sanitizeParsedJson);
+  const clean = {};
+  Object.keys(val).forEach(k => {
+    if (!FORBIDDEN_JSON_KEYS.has(k)) {
+      clean[k] = sanitizeParsedJson(val[k]);
+    }
+  });
+  return clean;
+}
+window.sanitizeParsedJson = sanitizeParsedJson;
+
+function sanitizeCsvCell(cell) {
+  let str = String(cell ?? "");
+  // Neutralize spreadsheet formula prefixes (=, +, -, @, tab, carriage return)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+window.sanitizeCsvCell = sanitizeCsvCell;
 
 // ================== THEME TOGGLE ==================
 const THEME_KEY = "deadryx-theme-v1";
 
 function loadTheme() {
-  return localStorage.getItem(THEME_KEY) || "dark";
+  return safeStorageGet(THEME_KEY, "dark") || "dark";
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem(THEME_KEY, theme);
+  const safeTheme = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", safeTheme);
+  safeStorageSet(THEME_KEY, safeTheme);
   document.querySelectorAll(".theme-toggle-btn").forEach(btn => {
-    btn.innerHTML = theme === "dark"
+    btn.innerHTML = safeTheme === "dark"
       ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>`
       : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`;
-    btn.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
-    btn.setAttribute("title", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+    btn.setAttribute("aria-label", safeTheme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+    btn.setAttribute("title", safeTheme === "dark" ? "Switch to light mode" : "Switch to dark mode");
   });
 }
 
@@ -36,7 +128,7 @@ function triggerSync() {
 // Apply theme as early as possible to avoid flash
 applyTheme(loadTheme());
 
-// ================== SHARED HTML ESCAPE & ZOOM-SAFE TOOLTIP ==================
+// ================== SHARED HTML ESCAPE & TOASTS ==================
 function escapeHtml(str) {
   if (str === null || str === undefined) return "";
   return String(str)
@@ -48,6 +140,28 @@ function escapeHtml(str) {
 }
 window.escapeHtml = escapeHtml;
 
+function showToast(message, type = "info", duration = 3800) {
+  if (!document.body) return;
+  let toast = document.getElementById("deadryxGlobalToast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "deadryxGlobalToast";
+    toast.className = "app-toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.appendChild(toast);
+  }
+  const icons = { success: "✓", error: "⚠", warning: "⚡", info: "ℹ" };
+  toast.className = `app-toast app-toast-${type}`;
+  toast.innerHTML = `<span class="app-toast-icon" aria-hidden="true">${icons[type] || icons.info}</span><span class="app-toast-msg"></span>`;
+  toast.querySelector(".app-toast-msg").textContent = String(message || "");
+  requestAnimationFrame(() => toast.classList.add("visible"));
+  if (toast._hideTimer) clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => toast.classList.remove("visible"), duration);
+}
+window.showToast = showToast;
+
+// ================== ZOOM-SAFE FLOATING TOOLTIP ==================
 let _tooltipZoomCache = null;
 window.addEventListener("resize", () => { _tooltipZoomCache = null; }, { passive: true });
 
@@ -135,7 +249,7 @@ const BACKUP_KEYS = [
 window.BACKUP_KEYS = BACKUP_KEYS;
 
 function updateLastWriteTime() {
-  localStorage.setItem("deadryx-last-write-v1", new Date().toISOString());
+  safeStorageSet("deadryx-last-write-v1", new Date().toISOString());
 }
 
 function exportAllData() {
@@ -147,14 +261,14 @@ function exportAllData() {
     }
   };
   BACKUP_KEYS.forEach(key => {
-    const raw = localStorage.getItem(key);
+    const raw = safeStorageGet(key);
     if (raw !== null) data[key] = raw;
   });
 
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  const stamp = new Date().toISOString().split("T")[0];
+  const stamp = getLocalDateStr();
   a.href = url;
   a.download = `deadryx-backup-${stamp}.json`;
   document.body.appendChild(a);
@@ -166,14 +280,18 @@ function exportAllData() {
 function importAllData(file) {
   return new Promise((resolve, reject) => {
     const MAX_IMPORT_SIZE = 5 * 1024 * 1024; // 5MB limit
-    if (!file || file.size > MAX_IMPORT_SIZE) {
+    if (!file || file.size <= 0) {
+      return reject(new Error("Selected file is empty."));
+    }
+    if (file.size > MAX_IMPORT_SIZE) {
       return reject(new Error("File exceeds maximum allowed import size (5MB)."));
     }
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const data = JSON.parse(e.target.result);
-        if (!data || typeof data !== "object") {
+        const rawData = JSON.parse(e.target.result);
+        const data = sanitizeParsedJson(rawData);
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
           return reject(new Error("Invalid backup file format."));
         }
         if (!data._meta || data._meta.app !== "DEADRYX") {
@@ -185,44 +303,34 @@ function importAllData(file) {
         BACKUP_KEYS.forEach(key => {
           if (data[key] !== undefined) {
             const val = typeof data[key] === "string" ? data[key] : JSON.stringify(data[key]);
-            localStorage.setItem(key, val);
+            if (!safeStorageSet(key, val)) {
+              throw new Error("Browser storage quota exceeded or disabled while importing.");
+            }
             imported++;
           }
         });
 
         // Also normalize AI plan schema keys if present and not yet imported
-        if (data.split && data["deadryx-split-config-v1"] === undefined) {
-          localStorage.setItem("deadryx-split-config-v1", typeof data.split === "string" ? data.split : JSON.stringify(data.split));
-          imported++;
-        }
-        if (data.customExercises && data["deadryx-custom-exercises-v1"] === undefined) {
-          localStorage.setItem("deadryx-custom-exercises-v1", typeof data.customExercises === "string" ? data.customExercises : JSON.stringify(data.customExercises));
-          imported++;
-        }
-        if (data.workoutHistory && data["deadryx-workout-history-v1"] === undefined) {
-          localStorage.setItem("deadryx-workout-history-v1", typeof data.workoutHistory === "string" ? data.workoutHistory : JSON.stringify(data.workoutHistory));
-          imported++;
-        }
-        if (data.historicalLog && data["deadryx-historical-log-v1"] === undefined) {
-          localStorage.setItem("deadryx-historical-log-v1", typeof data.historicalLog === "string" ? data.historicalLog : JSON.stringify(data.historicalLog));
-          imported++;
-        }
-        if (data.attendance && data["deadryx-attendance-v1"] === undefined) {
-          localStorage.setItem("deadryx-attendance-v1", typeof data.attendance === "string" ? data.attendance : JSON.stringify(data.attendance));
-          imported++;
-        }
-        if (data.prRecords && data["deadryx-pr-records-v1"] === undefined) {
-          localStorage.setItem("deadryx-pr-records-v1", typeof data.prRecords === "string" ? data.prRecords : JSON.stringify(data.prRecords));
-          imported++;
-        }
-        if (data.targets && data["deadryx-targets-v1"] === undefined) {
-          localStorage.setItem("deadryx-targets-v1", typeof data.targets === "string" ? data.targets : JSON.stringify(data.targets));
-          imported++;
-        }
-        if (data.notes && data["deadryx-notes-v1"] === undefined) {
-          localStorage.setItem("deadryx-notes-v1", typeof data.notes === "string" ? data.notes : JSON.stringify(data.notes));
-          imported++;
-        }
+        const schemaAliases = [
+          ["split", "deadryx-split-config-v1"],
+          ["customExercises", "deadryx-custom-exercises-v1"],
+          ["workoutHistory", "deadryx-workout-history-v1"],
+          ["historicalLog", "deadryx-historical-log-v1"],
+          ["attendance", "deadryx-attendance-v1"],
+          ["prRecords", "deadryx-pr-records-v1"],
+          ["targets", "deadryx-targets-v1"],
+          ["notes", "deadryx-notes-v1"]
+        ];
+        schemaAliases.forEach(([alias, storageKey]) => {
+          if (data[alias] !== undefined && data[storageKey] === undefined) {
+            const val = typeof data[alias] === "string" ? data[alias] : JSON.stringify(data[alias]);
+            if (!safeStorageSet(storageKey, val)) {
+              throw new Error("Browser storage quota exceeded or disabled while importing.");
+            }
+            imported++;
+          }
+        });
+
         resolve(imported);
       } catch (err) {
         reject(err);
@@ -238,22 +346,25 @@ const PR_KEY = "deadryx-pr-records-v1";
 
 function loadPRRecords() {
   try {
-    return JSON.parse(localStorage.getItem(PR_KEY)) || {};
+    return sanitizeParsedJson(JSON.parse(safeStorageGet(PR_KEY, "{}"))) || {};
   } catch { return {}; }
 }
 
 function savePRRecords(data) {
-  localStorage.setItem(PR_KEY, JSON.stringify(data));
+  safeStorageSet(PR_KEY, JSON.stringify(data));
 }
 
 function detectAndRecordPR(exerciseName, weight, reps) {
   const w = parseFloat(weight);
   const r = parseInt(reps, 10);
-  if (!w || w <= 0 || !r || r <= 0) return null;
+  if (!Number.isFinite(w) || w <= 0 || w > 5000 || !Number.isFinite(r) || r <= 0 || r > 1000) return null;
+
+  const cleanName = String(exerciseName || "").trim();
+  const cleanKey = cleanName.toLowerCase();
+  if (!cleanKey || FORBIDDEN_JSON_KEYS.has(cleanKey) || FORBIDDEN_JSON_KEYS.has(cleanName)) return null;
 
   const records = loadPRRecords();
-  const cleanKey = (exerciseName || "").trim().toLowerCase();
-  const existing = records[cleanKey] || records[exerciseName] || { weight: 0, reps: 0, date: null };
+  const existing = records[cleanKey] || records[cleanName] || { weight: 0, reps: 0, date: null };
 
   const isWeightPR = w > existing.weight;
   const isRepsPR = w === existing.weight && r > existing.reps;
@@ -262,14 +373,14 @@ function detectAndRecordPR(exerciseName, weight, reps) {
     const updated = {
       weight: Math.max(w, existing.weight),
       reps: isWeightPR ? r : Math.max(r, existing.reps),
-      date: new Date().toISOString().split("T")[0]
+      date: getLocalDateStr()
     };
     records[cleanKey] = updated;
-    records[exerciseName] = updated;
+    records[cleanName] = updated;
     savePRRecords(records);
     return {
       isPR: true,
-      exerciseName,
+      exerciseName: cleanName,
       previous: existing,
       current: { weight: w, reps: r },
       type: isWeightPR ? "weight" : "reps"
@@ -291,15 +402,17 @@ function celebratePR(prData) {
 
   const toast = document.createElement("div");
   toast.className = "pr-toast";
-  const prevStr = prData.previous.weight
-    ? `${prData.previous.weight}kg × ${prData.previous.reps}`
+  toast.setAttribute("role", "status");
+  toast.setAttribute("aria-live", "polite");
+  const prevStr = prData.previous?.weight
+    ? `${escapeHtml(prData.previous.weight)}kg × ${escapeHtml(prData.previous.reps)}`
     : "First record!";
   toast.innerHTML = `
-    <div class="pr-toast-icon">🏆</div>
+    <div class="pr-toast-icon" aria-hidden="true">🏆</div>
     <div class="pr-toast-body">
       <strong>NEW PERSONAL RECORD!</strong>
-      <span>${prData.exerciseName}</span>
-      <span class="pr-toast-stats">${prData.current.weight}kg × ${prData.current.reps} reps</span>
+      <span>${escapeHtml(prData.exerciseName)}</span>
+      <span class="pr-toast-stats">${escapeHtml(prData.current.weight)}kg × ${escapeHtml(prData.current.reps)} reps</span>
       <span class="pr-toast-prev">Previous: ${prevStr}</span>
     </div>
   `;
@@ -311,6 +424,192 @@ function celebratePR(prData) {
   }, 5000);
 }
 
+// ================== NOTIFICATIONS POPOVER ==================
+function buildNotificationsSummary() {
+  const items = [];
+  const todayName = new Date().toLocaleDateString("en-US", { weekday: "long" });
+  try {
+    const split = JSON.parse(safeStorageGet("deadryx-split-config-v1", "null"));
+    if (Array.isArray(split)) {
+      const todayPlan = split.find(d => d && d.day === todayName);
+      if (todayPlan && Array.isArray(todayPlan.muscles)) {
+        const musclesText = todayPlan.muscles.join(" + ");
+        items.push({
+          title: `Today (${todayName})`,
+          detail: musclesText === "Rest" ? "Recovery & Rest Day" : `Scheduled: ${musclesText}`
+        });
+      }
+    }
+  } catch {}
+
+  if (items.length === 0) {
+    items.push({
+      title: `Today (${todayName})`,
+      detail: "Ready to track your lifts offline."
+    });
+  }
+
+  try {
+    const prs = loadPRRecords();
+    let bestPr = null;
+    Object.keys(prs).forEach(k => {
+      const rec = prs[k];
+      if (rec && rec.weight && (!bestPr || rec.weight > bestPr.weight)) {
+        bestPr = { name: k, weight: rec.weight, reps: rec.reps };
+      }
+    });
+    if (bestPr) {
+      items.push({
+        title: "Top Personal Record",
+        detail: `${bestPr.name} — ${bestPr.weight} kg × ${bestPr.reps} reps`
+      });
+    }
+  } catch {}
+
+  const hasSync = Boolean(safeStorageGet("gdrive_access_token"));
+  items.push({
+    title: "Data & Backup Status",
+    detail: !isStorageAvailable()
+      ? "Browser storage blocked — enable site data to save offline."
+      : (hasSync ? "Google Drive cloud sync connected" : "Offline local storage active (JSON backup available)")
+  });
+
+  return items;
+}
+
+function toggleNotificationsPopover(triggerBtn) {
+  let pop = document.getElementById("deadryxNotifPopover");
+  if (pop && pop.classList.contains("open")) {
+    pop.classList.remove("open");
+    triggerBtn.setAttribute("aria-expanded", "false");
+    return;
+  }
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "deadryxNotifPopover";
+    pop.className = "notif-popover";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Workout notifications");
+    document.body.appendChild(pop);
+  }
+
+  const items = buildNotificationsSummary();
+  pop.innerHTML = `
+    <div class="notif-popover-header">
+      <strong>Notifications</strong>
+      <button type="button" class="notif-close-btn" aria-label="Close notifications">&times;</button>
+    </div>
+    <div class="notif-popover-list">
+      ${items.map(it => `
+        <div class="notif-item">
+          <div class="notif-item-title">${escapeHtml(it.title)}</div>
+          <div class="notif-item-detail">${escapeHtml(it.detail)}</div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+
+  const closeBtn = pop.querySelector(".notif-close-btn");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      pop.classList.remove("open");
+      triggerBtn.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  const rect = triggerBtn.getBoundingClientRect();
+  pop.classList.add("open");
+  const { originLeft, originTop, scaleX, scaleY } = getFixedZoomMetrics(pop);
+  const popRect = pop.getBoundingClientRect();
+  const popW = popRect.width || 300;
+  const popH = popRect.height || 180;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = document.documentElement.clientHeight || window.innerHeight;
+
+  let targetLeft = rect.right - popW;
+  let targetTop = rect.bottom + 8;
+  if (targetLeft < 8) targetLeft = 8;
+  if (targetLeft + popW > vw - 8) targetLeft = Math.max(8, vw - popW - 8);
+  if (targetTop + popH > vh - 8) targetTop = Math.max(8, vh - popH - 8);
+
+  pop.style.left = ((targetLeft - originLeft) / scaleX) + "px";
+  pop.style.top = ((targetTop - originTop) / scaleY) + "px";
+  pop.style.right = "auto";
+  triggerBtn.setAttribute("aria-expanded", "true");
+}
+
+// ================== MODAL FOCUS TRAP & ACCESSIBILITY ==================
+function setupModalAccessibility() {
+  if (document._modalA11yInited) return;
+  document._modalA11yInited = true;
+  const modalTriggerStack = new WeakMap();
+
+  function getFocusable(container) {
+    return Array.from(
+      container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+    ).filter(el => el.offsetParent !== null || el === document.activeElement);
+  }
+
+  function observeModal(modal) {
+    if (modal._a11yObserved) return;
+    modal._a11yObserved = true;
+    if (!modal.getAttribute("role")) modal.setAttribute("role", "dialog");
+    if (!modal.getAttribute("aria-modal")) modal.setAttribute("aria-modal", "true");
+
+    const observer = new MutationObserver(() => {
+      const isOpen = modal.classList.contains("active") || modal.classList.contains("show");
+      if (isOpen && !modal._wasOpen) {
+        modal._wasOpen = true;
+        modalTriggerStack.set(modal, document.activeElement);
+        requestAnimationFrame(() => {
+          const focusables = getFocusable(modal);
+          if (focusables.length > 0) focusables[0].focus();
+        });
+      } else if (!isOpen && modal._wasOpen) {
+        modal._wasOpen = false;
+        const prev = modalTriggerStack.get(modal);
+        if (prev && typeof prev.focus === "function" && document.contains(prev)) {
+          prev.focus();
+        }
+      }
+    });
+    observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  document.querySelectorAll(".modal-overlay, .tools-modal, .settings-modal").forEach(observeModal);
+
+  // Also observe dynamically created modals (e.g. PlateCalculator, StrengthEngine)
+  const bodyObserver = new MutationObserver((mutations) => {
+    mutations.forEach(m => {
+      m.addedNodes.forEach(node => {
+        if (node.nodeType === 1 && (node.classList.contains("modal-overlay") || node.classList.contains("tools-modal") || node.classList.contains("settings-modal"))) {
+          observeModal(node);
+        }
+      });
+    });
+  });
+  bodyObserver.observe(document.body, { childList: true });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab") return;
+    const activeModal = document.querySelector(".modal-overlay.active, .modal-overlay.show, .tools-modal.active, .settings-modal.active");
+    if (!activeModal) return;
+    const focusables = getFocusable(activeModal);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey) {
+      if (document.activeElement === first || !activeModal.contains(document.activeElement)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !activeModal.contains(document.activeElement)) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+}
+
 // ================== SERVICE WORKER REGISTRATION ==================
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -320,26 +619,53 @@ if ('serviceWorker' in navigator) {
 
 // ================== CENTRALIZED DOM INITIALIZATION ==================
 document.addEventListener("DOMContentLoaded", () => {
+  if (document._deadryxSharedInited) return;
+  document._deadryxSharedInited = true;
+
   // 1. Theme toggle buttons
   document.querySelectorAll(".theme-toggle-btn").forEach(btn => {
-    btn.addEventListener("click", toggleTheme);
+    if (!btn._themeBound) {
+      btn._themeBound = true;
+      btn.addEventListener("click", toggleTheme);
+    }
   });
   applyTheme(loadTheme());
 
-  // 2. Storage consent banner
+  // 2. Dynamic copyright year
+  const currentYear = String(new Date().getFullYear());
+  document.querySelectorAll(".js-year").forEach(el => {
+    el.textContent = currentYear;
+  });
+
+  // 3. Storage availability warning & consent banner
+  const storageOk = isStorageAvailable();
   const consentBanner = document.getElementById("storageConsentBanner");
   const acceptBtn = document.getElementById("acceptStorageBtn");
-  if (consentBanner && acceptBtn) {
-    if (!localStorage.getItem("deadryx_storage_consent")) {
+  if (!storageOk) {
+    if (consentBanner) {
+      const msgEl = consentBanner.querySelector("p");
+      if (msgEl) {
+        msgEl.textContent = "Browser cookies / offline storage appear blocked. Enable site storage in your browser settings so DEADRYX can save your workouts.";
+      }
+      consentBanner.classList.add("show");
+      if (acceptBtn) {
+        acceptBtn.textContent = "Dismiss";
+        acceptBtn.addEventListener("click", () => consentBanner.classList.remove("show"));
+      }
+    } else {
+      showToast("Browser storage is disabled. Changes won't persist offline.", "warning", 6000);
+    }
+  } else if (consentBanner && acceptBtn) {
+    if (!safeStorageGet("deadryx_storage_consent")) {
       setTimeout(() => consentBanner.classList.add("show"), 500);
     }
     acceptBtn.addEventListener("click", () => {
-      localStorage.setItem("deadryx_storage_consent", "true");
+      safeStorageSet("deadryx_storage_consent", "true");
       consentBanner.classList.remove("show");
     });
   }
 
-  // 3. Centralized mobile sidebar drawer & avatar navigation
+  // 4. Centralized mobile sidebar drawer & avatar navigation
   const mobileMenuBtn = document.getElementById("mobileMenuBtn");
   const mobileAvatars = document.querySelectorAll(".mobile-avatar, #mobileAvatarBtn");
   const appSidebar = document.getElementById("appSidebar");
@@ -378,15 +704,55 @@ document.addEventListener("DOMContentLoaded", () => {
       });
     }
   }
+
+  // 5. Wire Notifications buttons across all pages
+  document.querySelectorAll(".mobile-icon-btn").forEach(btn => {
+    if (btn._notifBound) return;
+    btn._notifBound = true;
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.setAttribute("aria-expanded", "false");
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleNotificationsPopover(btn);
+    });
+  });
+
+  document.addEventListener("click", (e) => {
+    const pop = document.getElementById("deadryxNotifPopover");
+    if (pop && pop.classList.contains("open") && !pop.contains(e.target) && !e.target.closest(".mobile-icon-btn")) {
+      pop.classList.remove("open");
+      document.querySelectorAll(".mobile-icon-btn").forEach(b => b.setAttribute("aria-expanded", "false"));
+    }
+  });
+
+  // 6. Keyboard support for collapsible panels & clickable cards
+  document.querySelectorAll(".panel-header-toggle, #profileToggle").forEach(el => {
+    if (!el.getAttribute("role")) el.setAttribute("role", "button");
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.click();
+      }
+    });
+  });
+
+  // 7. Accessible modals & focus trapping
+  setupModalAccessibility();
 });
 
 // ================== GLOBAL ESCAPE KEY HANDLER ==================
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    // 1. Close open modals & dropdowns
-    document.querySelectorAll(".modal-overlay.active, .modal-overlay.show, .tools-modal.active, .exercise-dropdown-menu.open").forEach(m => {
+    // 1. Close open modals, dropdowns & notifications
+    document.querySelectorAll(".modal-overlay.active, .modal-overlay.show, .tools-modal.active, .settings-modal.active, .exercise-dropdown-menu.open").forEach(m => {
       m.classList.remove("active", "show", "open");
     });
+    const pop = document.getElementById("deadryxNotifPopover");
+    if (pop && pop.classList.contains("open")) {
+      pop.classList.remove("open");
+      document.querySelectorAll(".mobile-icon-btn").forEach(b => b.setAttribute("aria-expanded", "false"));
+    }
     // 2. Close mobile sidebar drawer
     const sb = document.getElementById("appSidebar");
     const ov = document.getElementById("sidebarOverlay");

@@ -19,8 +19,19 @@ function computeStats(force = false) {
   }
 
   const now = new Date();
-  const weekAgo = new Date(nowMs - 7 * 24 * 60 * 60 * 1000);
-  const monthAgo = new Date(nowMs - 30 * 24 * 60 * 60 * 1000);
+  const todayLocalMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const weekAgo = new Date(todayLocalMidnight.getFullYear(), todayLocalMidnight.getMonth(), todayLocalMidnight.getDate() - 6);
+  const monthAgo = new Date(todayLocalMidnight.getFullYear(), todayLocalMidnight.getMonth(), todayLocalMidnight.getDate() - 29);
+
+  function parseLocalYMD(dateStr) {
+    const parts = String(dateStr || "").split("-");
+    if (parts.length !== 3) return null;
+    const y = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    const day = parseInt(parts[2], 10);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(day)) return null;
+    return new Date(y, m - 1, day);
+  }
 
   const stats = {
     week: { workouts: 0, totalVolume: 0, totalSets: 0, exercises: new Set() },
@@ -28,9 +39,10 @@ function computeStats(force = false) {
   };
 
   Object.keys(history).forEach(dateStr => {
-    const d = new Date(dateStr);
-    const inWeek = d >= weekAgo;
-    const inMonth = d >= monthAgo;
+    const d = parseLocalYMD(dateStr);
+    if (!d) return;
+    const inWeek = d >= weekAgo && d <= todayLocalMidnight;
+    const inMonth = d >= monthAgo && d <= todayLocalMidnight;
     if (!inMonth) return;
 
     const dayExercises = history[dateStr];
@@ -46,7 +58,7 @@ function computeStats(force = false) {
         if (!setObj) return;
         const w = parseFloat(setObj.weight || "0");
         const r = parseInt(setObj.reps || "0", 10);
-        if (w > 0 && r > 0) {
+        if (Number.isFinite(w) && Number.isFinite(r) && w > 0 && w <= 5000 && r > 0 && r <= 1000) {
           dayHasData = true;
           const vol = w * r;
           if (inMonth) {

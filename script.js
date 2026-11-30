@@ -19,7 +19,8 @@ function loadWorkoutPlan() {
 }
 
 function persistWorkoutPlan() {
-  localStorage.setItem(SPLIT_CONFIG_KEY, JSON.stringify(workoutPlan));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(SPLIT_CONFIG_KEY, JSON.stringify(workoutPlan));
+  else localStorage.setItem(SPLIT_CONFIG_KEY, JSON.stringify(workoutPlan));
 }
 
 let workoutPlan = loadWorkoutPlan();
@@ -75,7 +76,8 @@ function loadHistory() {
 }
 
 function persistHistory() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(workoutHistory));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(STORAGE_KEY, JSON.stringify(workoutHistory));
+  else localStorage.setItem(STORAGE_KEY, JSON.stringify(workoutHistory));
 }
 
 function loadAttendanceHistory() {
@@ -86,7 +88,8 @@ function loadAttendanceHistory() {
 }
 
 function persistAttendanceHistory() {
-  localStorage.setItem(ATTENDANCE_KEY, JSON.stringify(attendanceHistory));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(ATTENDANCE_KEY, JSON.stringify(attendanceHistory));
+  else localStorage.setItem(ATTENDANCE_KEY, JSON.stringify(attendanceHistory));
 }
 
 function loadHistoricalLog() {
@@ -97,7 +100,8 @@ function loadHistoricalLog() {
 }
 
 function persistHistoricalLog() {
-  localStorage.setItem(HISTORICAL_KEY, JSON.stringify(historicalLog));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(HISTORICAL_KEY, JSON.stringify(historicalLog));
+  else localStorage.setItem(HISTORICAL_KEY, JSON.stringify(historicalLog));
 }
 
 function loadCustomExercises() {
@@ -108,7 +112,8 @@ function loadCustomExercises() {
 }
 
 function persistCustomExercises() {
-  localStorage.setItem(CUSTOM_EXERCISES_KEY, JSON.stringify(customExercises));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(CUSTOM_EXERCISES_KEY, JSON.stringify(customExercises));
+  else localStorage.setItem(CUSTOM_EXERCISES_KEY, JSON.stringify(customExercises));
 }
 
 function loadHiddenExercises() {
@@ -119,7 +124,8 @@ function loadHiddenExercises() {
 }
 
 function persistHiddenExercises() {
-  localStorage.setItem(HIDDEN_EXERCISES_KEY, JSON.stringify(hiddenExercises));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(HIDDEN_EXERCISES_KEY, JSON.stringify(hiddenExercises));
+  else localStorage.setItem(HIDDEN_EXERCISES_KEY, JSON.stringify(hiddenExercises));
 }
 
 function loadExerciseOrder() {
@@ -130,7 +136,8 @@ function loadExerciseOrder() {
 }
 
 function persistExerciseOrder() {
-  localStorage.setItem(EXERCISE_ORDER_KEY, JSON.stringify(exerciseOrder));
+  if (typeof window.safeStorageSet === "function") window.safeStorageSet(EXERCISE_ORDER_KEY, JSON.stringify(exerciseOrder));
+  else localStorage.setItem(EXERCISE_ORDER_KEY, JSON.stringify(exerciseOrder));
 }
 
 function getCurrentDayIndex() {
@@ -215,22 +222,24 @@ function renderTodayCard() {
 function renderSidebarSplit() {
   const list = document.getElementById("sidebarSplitList");
   if (!list) return;
+  const esc = typeof window.escapeHtml === "function" ? window.escapeHtml : (s => String(s ?? ""));
   list.innerHTML = workoutPlan.map(config => {
     const muscleStr = config.muscles.length === 0 || config.muscles.includes("Rest") ? "Rest" : config.muscles.join(" + ");
     const shortDay = config.day.substring(0, 3);
-    return `<li><strong>${shortDay}</strong><span>${muscleStr}</span></li>`;
+    return `<li><strong>${esc(shortDay)}</strong><span>${esc(muscleStr)}</span></li>`;
   }).join("");
 }
 
 function renderCalendar() {
   calendarGrid.innerHTML = "";
+  const esc = typeof window.escapeHtml === "function" ? window.escapeHtml : (s => String(s ?? ""));
   workoutPlan.forEach((item, index) => {
     const tile = document.createElement("button");
     tile.type = "button";
     tile.className = `day-tile${index === selectedDayIndex ? " active" : ""}`;
     tile.innerHTML = `
-      <p class="day-label">${item.day}</p>
-      <p class="day-subtitle">${item.muscles.join(" + ")}</p>
+      <p class="day-label">${esc(item.day)}</p>
+      <p class="day-subtitle">${esc(item.muscles.join(" + "))}</p>
     `;
     tile.addEventListener("click", () => {
       selectedDayIndex = index;
@@ -304,10 +313,15 @@ function renderWorkoutDay() {
     return;
   }
 
-  const todayStr = new Date().toISOString().split("T")[0];
+  const todayStr = (typeof window.getLocalDateStr === "function")
+    ? window.getLocalDateStr()
+    : new Date().toISOString().split("T")[0];
   const todayDayName = new Date().toLocaleDateString("en-US", { weekday: "long" });
   const isTodaySelected = (dayConfig.day === todayDayName);
   const TEN_MINUTES_MS = 10 * 60 * 1000;
+  const esc = typeof window.escapeHtml === "function"
+    ? window.escapeHtml
+    : (s => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"));
 
   const cardFragment = document.createDocumentFragment();
   const sortedDatesDesc = Object.keys(historicalLog).sort().reverse();
@@ -316,7 +330,10 @@ function renderWorkoutDay() {
     const card = document.createElement("article");
     card.className = "exercise-card";
 
-    const setsCount = parseInt(exercise.sets, 10) || 3;
+    const setsCount = Math.min(15, Math.max(1, parseInt(exercise.sets, 10) || 3));
+    const safeExName = esc(exercise.name);
+    const safeMuscle = esc(exercise.muscle);
+    const safeDay = esc(dayConfig.day);
     let isDayLocked = !isTodaySelected;
     let minElapsedMins = 999;
     let hasLoggedToday = false;
@@ -341,8 +358,8 @@ function renderWorkoutDay() {
 
       if (logData && logData.dateStamp === todayStr) {
         hasLoggedToday = true;
-        displayWeight = logData.weight === "0" ? "" : logData.weight;
-        displayReps = logData.reps === "0" ? "" : logData.reps;
+        displayWeight = logData.weight === "0" ? "" : String(logData.weight ?? "");
+        displayReps = logData.reps === "0" ? "" : String(logData.reps ?? "");
 
         if (!prevLift && (logData.prevWeight || logData.prevReps)) {
           previousText = `${logData.prevWeight || "-"} kg × ${logData.prevReps || "-"} reps`;
@@ -371,50 +388,57 @@ function renderWorkoutDay() {
 
       // RPE value with accessible aria-label (WCAG compliance)
       const currentRPE = logData?.rpe || '';
-      const rpeAriaLabel = `RPE for ${exercise.name} set ${setNumber}`;
+      const rpeAriaLabel = `RPE for ${safeExName} set ${setNumber}`;
       const rpeSelectHTML = (typeof getRPESelectHTML === 'function')
-        ? getRPESelectHTML(currentRPE, `data-day="${dayConfig.day}" data-exercise="${exercise.name}" data-set="${setNumber}" ${setDisabled ? 'disabled' : ''}`, rpeAriaLabel)
+        ? getRPESelectHTML(currentRPE, `data-day="${safeDay}" data-exercise="${safeExName}" data-set="${setNumber}" ${setDisabled ? 'disabled' : ''}`, rpeAriaLabel)
         : '';
 
       // Live e1RM preview
       const e1rmVal = (displayWeight && displayReps && typeof StrengthEngine !== 'undefined')
-        ? StrengthEngine.estimated1RM(parseFloat(displayWeight), parseInt(displayReps))
+        ? StrengthEngine.estimated1RM(parseFloat(displayWeight), parseInt(displayReps, 10))
         : 0;
       const e1rmVisible = e1rmVal > 0 ? 'visible' : '';
+      const safeDisplayWeight = esc(displayWeight);
+      const safeDisplayReps = esc(displayReps);
+      const safePrevText = esc(previousText);
 
       return `
-        <div class="set-row" data-set-type="${currentTag}">
-          <div class="set-badge" data-type="${currentTag}" data-day="${dayConfig.day}" data-exercise="${exercise.name}" data-set="${setNumber}" title="Click to change set type: Warmup / Normal / Drop / Failure">${tagInfo.label}&nbsp;${setNumber}</div>
-          <div class="previous-display" title="Previous recorded lift">${previousText}</div>
+        <div class="set-row" data-set-type="${esc(currentTag)}">
+          <div class="set-badge" role="button" tabindex="${setDisabled ? '-1' : '0'}" aria-label="Change set type for ${safeExName} set ${setNumber}" data-type="${esc(currentTag)}" data-day="${safeDay}" data-exercise="${safeExName}" data-set="${setNumber}" title="Click to change set type: Warmup / Normal / Drop / Failure">${esc(tagInfo.label)}&nbsp;${setNumber}</div>
+          <div class="previous-display" title="Previous recorded lift">${safePrevText}</div>
           <div style="display:flex; align-items:center; gap:0.25rem;">
             <input
               class="field-input js-weight-input"
               type="number"
               min="0"
+              max="5000"
               step="0.5"
               placeholder="Weight"
-              value="${displayWeight}"
+              aria-label="Weight (kg) for ${safeExName} set ${setNumber}"
+              value="${safeDisplayWeight}"
               ${setDisabled ? "disabled" : ""}
-              data-day="${dayConfig.day}"
-              data-exercise="${exercise.name}"
+              data-day="${safeDay}"
+              data-exercise="${safeExName}"
               data-set="${setNumber}"
             />
-            <button type="button" class="plate-calc-inline-btn" title="Open Plate Calculator with this weight" data-weight="${displayWeight}" ${setDisabled ? 'disabled' : ''}>🏋️</button>
+            <button type="button" class="plate-calc-inline-btn" aria-label="Open Plate Calculator for ${safeExName} set ${setNumber}" title="Open Plate Calculator with this weight" data-weight="${safeDisplayWeight}" ${setDisabled ? 'disabled' : ''}>🏋️</button>
           </div>
           <input
             class="field-input js-reps-input"
             type="number"
             min="0"
+            max="1000"
             step="1"
             placeholder="Reps"
-            value="${displayReps}"
+            aria-label="Reps for ${safeExName} set ${setNumber}"
+            value="${safeDisplayReps}"
             ${setDisabled ? "disabled" : ""}
-            data-day="${dayConfig.day}"
-            data-exercise="${exercise.name}"
+            data-day="${safeDay}"
+            data-exercise="${safeExName}"
             data-set="${setNumber}"
           />
           ${rpeSelectHTML}
-          <span class="e1rm-inline ${e1rmVisible}" data-exercise="${exercise.name}" data-set="${setNumber}">e1RM: ${e1rmVal ? e1rmVal + ' kg' : ''}</span>
+          <span class="e1rm-inline ${e1rmVisible}" data-exercise="${safeExName}" data-set="${setNumber}">e1RM: ${e1rmVal ? e1rmVal + ' kg' : ''}</span>
         </div>
       `;
     }).join("");
@@ -422,7 +446,7 @@ function renderWorkoutDay() {
     // Lock status pill
     let exerciseStatusPillHtml = "";
     if (!isTodaySelected) {
-      exerciseStatusPillHtml = `<span class="lock-status-pill locked" title="Log is locked until ${dayConfig.day}">🔒 Locked (${dayConfig.day})</span>`;
+      exerciseStatusPillHtml = `<span class="lock-status-pill locked" title="Log is locked until ${safeDay}">🔒 Locked (${safeDay})</span>`;
     } else if (hasLoggedToday) {
       if (minElapsedMins >= 10) {
         exerciseStatusPillHtml = `<span class="lock-status-pill locked" title="Logged & locked after 10 minutes">🔒 Logged & Locked</span>`;
@@ -434,28 +458,31 @@ function renderWorkoutDay() {
       exerciseStatusPillHtml = `<span class="lock-status-pill active" title="Ready to record today's workout">💪 Ready for today</span>`;
     }
 
+    const analysisHref = `analysis.html?exercise=${encodeURIComponent(exercise.name)}`;
+    const notesHref = `notes.html?exercise=${encodeURIComponent(exercise.name)}`;
+
     card.innerHTML = `
       <div class="exercise-top">
         <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
-          <h3 class="exercise-title">${exercise.name}</h3>
+          <h3 class="exercise-title">${safeExName}</h3>
           ${exerciseStatusPillHtml}
         </div>
         <div class="exercise-header-actions">
-          <span class="exercise-tag">${exercise.muscle}</span>
+          <span class="exercise-tag">${safeMuscle}</span>
           <div class="exercise-menu-container">
-            <button type="button" class="exercise-menu-trigger" aria-label="Exercise options for ${exercise.name}" title="More options">···</button>
+            <button type="button" class="exercise-menu-trigger" aria-label="Exercise options for ${safeExName}" title="More options">···</button>
             <div class="exercise-dropdown-menu">
-              <button type="button" class="dropdown-menu-item" onclick="window.location.href='analysis.html?exercise=${encodeURIComponent(exercise.name)}'">
+              <button type="button" class="dropdown-menu-item js-ex-nav-btn" data-nav-href="${esc(analysisHref)}">
                 <span class="menu-item-icon">📊</span>
                 <span>Analysis</span>
               </button>
-              <button type="button" class="dropdown-menu-item" onclick="window.location.href='notes.html?exercise=${encodeURIComponent(exercise.name)}'">
+              <button type="button" class="dropdown-menu-item js-ex-nav-btn" data-nav-href="${esc(notesHref)}">
                 <span class="menu-item-icon">📝</span>
                 <span>Notes</span>
               </button>
             </div>
           </div>
-          <button class="delete-icon-btn" data-ex-name="${exercise.name}" title="Delete exercise">🗑️</button>
+          <button type="button" class="delete-icon-btn" data-ex-name="${safeExName}" aria-label="Delete ${safeExName}" title="Delete exercise">🗑️</button>
         </div>
       </div>
       <div class="sets-table">
@@ -489,23 +516,35 @@ function initExerciseListDelegation() {
   if (!exerciseList || exerciseList._hasDelegatedEvents) return;
   exerciseList._hasDelegatedEvents = true;
 
-  // Delegated clicks for set badges & plate calculator buttons
+  function cycleBadge(badge) {
+    if (badge.closest(".set-row input:disabled") || badge.closest("[disabled]")) return;
+    const currentType = badge.getAttribute("data-type");
+    const newType = (typeof cycleSetType === "function") ? cycleSetType(currentType) : "N";
+    const newInfo = (typeof getSetTypeByKey === "function") ? getSetTypeByKey(newType) : { label: "Set" };
+    badge.setAttribute("data-type", newType);
+    badge.textContent = newInfo.label + "\u00A0" + (badge.dataset.set || "");
+    const row = badge.closest(".set-row");
+    if (row) row.setAttribute("data-set-type", newType);
+  }
+
+  // Delegated clicks for set badges, plate calculator, dropdown & nav buttons
   exerciseList.addEventListener("click", (e) => {
     // 1. Set type badge cycling (Warmup -> Normal -> Drop -> Failure)
     const badge = e.target.closest(".set-badge[data-type]");
     if (badge && exerciseList.contains(badge)) {
-      if (badge.closest(".set-row input:disabled") || badge.closest("[disabled]")) return;
-      const currentType = badge.getAttribute("data-type");
-      const newType = (typeof cycleSetType === "function") ? cycleSetType(currentType) : "N";
-      const newInfo = (typeof getSetTypeByKey === "function") ? getSetTypeByKey(newType) : { label: "Set" };
-      badge.setAttribute("data-type", newType);
-      badge.textContent = newInfo.label + "\u00A0" + (badge.dataset.set || "");
-      const row = badge.closest(".set-row");
-      if (row) row.setAttribute("data-set-type", newType);
+      cycleBadge(badge);
       return;
     }
 
-    // 2. Plate Calculator inline button
+    // 2. Navigation items inside overflow menu
+    const navBtn = e.target.closest(".js-ex-nav-btn[data-nav-href]");
+    if (navBtn && exerciseList.contains(navBtn)) {
+      const targetHref = navBtn.getAttribute("data-nav-href");
+      if (targetHref) window.location.href = targetHref;
+      return;
+    }
+
+    // 3. Plate Calculator inline button
     const plateBtn = e.target.closest(".plate-calc-inline-btn");
     if (plateBtn && exerciseList.contains(plateBtn)) {
       const weightInput = plateBtn.closest(".set-row")?.querySelector(".js-weight-input");
@@ -516,7 +555,7 @@ function initExerciseListDelegation() {
       return;
     }
 
-    // 3. Exercise card overflow menu toggle (Consolidated actions)
+    // 4. Exercise card overflow menu toggle (Consolidated actions)
     const menuTrigger = e.target.closest(".exercise-menu-trigger");
     if (menuTrigger && exerciseList.contains(menuTrigger)) {
       e.stopPropagation();
@@ -531,6 +570,17 @@ function initExerciseListDelegation() {
         dropdown.classList.add("open");
       }
       return;
+    }
+  });
+
+  // Keyboard activation for clickable set badges
+  exerciseList.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      const badge = e.target.closest(".set-badge[data-type]");
+      if (badge && exerciseList.contains(badge)) {
+        e.preventDefault();
+        cycleBadge(badge);
+      }
     }
   });
 
@@ -564,7 +614,10 @@ function initExerciseListDelegation() {
   });
 }
 
+let _isSavingWorkout = false;
+
 function saveWorkout() {
+  if (_isSavingWorkout) return;
   const dayConfig = workoutPlan[selectedDayIndex];
   const setRows = document.querySelectorAll(".set-row");
 
@@ -576,108 +629,146 @@ function saveWorkout() {
     return;
   }
 
-  if (!workoutHistory[dayConfig.day]) {
-    workoutHistory[dayConfig.day] = {};
+  // Validate numeric bounds on all entered rows before saving
+  for (const row of setRows) {
+    const wEl = row.querySelector(".js-weight-input");
+    const rEl = row.querySelector(".js-reps-input");
+    if (!wEl || !rEl) continue;
+    const wRaw = wEl.value.trim();
+    const rRaw = rEl.value.trim();
+    if (!wRaw && !rRaw) continue;
+    if (wRaw !== "") {
+      const wNum = parseFloat(wRaw);
+      if (!Number.isFinite(wNum) || wNum < 0 || wNum > 5000) {
+        saveMessage.textContent = "Invalid weight detected (must be between 0 and 5000 kg).";
+        saveMessage.style.color = "var(--red)";
+        return;
+      }
+    }
+    if (rRaw !== "") {
+      const rNum = Number(rRaw);
+      if (!Number.isInteger(rNum) || rNum < 0 || rNum > 1000) {
+        saveMessage.textContent = "Invalid reps detected (must be a whole number between 0 and 1000).";
+        saveMessage.style.color = "var(--red)";
+        return;
+      }
+    }
   }
 
-  const prsDetected = [];
-  const saveTime = Date.now();
-  const todayStr = new Date().toISOString().split("T")[0];
-  const sortedDatesDesc = Object.keys(historicalLog).sort().reverse();
+  _isSavingWorkout = true;
+  if (saveWorkoutBtn) saveWorkoutBtn.disabled = true;
 
-  setRows.forEach((row) => {
-    const weightInput = row.querySelector(".js-weight-input");
-    const repsInput = row.querySelector(".js-reps-input");
-
-    if (!weightInput || !repsInput) return;
-
-    const exerciseName = weightInput.dataset.exercise;
-    const setNumber = weightInput.dataset.set;
-    const weight = weightInput.value.trim();
-    const reps = repsInput.value.trim();
-
-    // Collect set type tag from the badge
-    const badge = row.querySelector('.set-badge[data-type]');
-    const setTag = badge ? badge.getAttribute('data-type') : 'N';
-
-    // Collect RPE value
-    const rpeSelect = row.querySelector('.rpe-select');
-    const rpeValue = rpeSelect ? rpeSelect.value : '';
-
-    if (!exerciseName || !setNumber || (!weight && !reps)) return;
-
-    if (!workoutHistory[dayConfig.day][exerciseName]) {
-      workoutHistory[dayConfig.day][exerciseName] = {};
+  try {
+    if (!workoutHistory[dayConfig.day]) {
+      workoutHistory[dayConfig.day] = {};
     }
 
-    let currentLog = workoutHistory[dayConfig.day][exerciseName][setNumber];
-    const prevLift = getMostRecentPreviousLift(exerciseName, setNumber, todayStr, sortedDatesDesc);
-    let prevW = prevLift ? prevLift.weight : (currentLog?.prevWeight || currentLog?.weight || null);
-    let prevR = prevLift ? prevLift.reps : (currentLog?.prevReps || currentLog?.reps || null);
+    const prsDetected = [];
+    const saveTime = Date.now();
+    const todayStr = (typeof window.getLocalDateStr === "function")
+      ? window.getLocalDateStr()
+      : new Date().toISOString().split("T")[0];
+    const sortedDatesDesc = Object.keys(historicalLog).sort().reverse();
 
-    if (!prevLift && currentLog && currentLog.dateStamp && currentLog.dateStamp !== todayStr) {
-      prevW = currentLog.weight;
-      prevR = currentLog.reps;
+    setRows.forEach((row) => {
+      const weightInput = row.querySelector(".js-weight-input");
+      const repsInput = row.querySelector(".js-reps-input");
+
+      if (!weightInput || !repsInput) return;
+
+      const exerciseName = weightInput.dataset.exercise;
+      const setNumber = weightInput.dataset.set;
+      const weight = weightInput.value.trim();
+      const reps = repsInput.value.trim();
+
+      // Collect set type tag from the badge
+      const badge = row.querySelector('.set-badge[data-type]');
+      const setTag = badge ? badge.getAttribute('data-type') : 'N';
+
+      // Collect RPE value
+      const rpeSelect = row.querySelector('.rpe-select');
+      const rpeValue = rpeSelect ? rpeSelect.value : '';
+
+      if (!exerciseName || !setNumber || (!weight && !reps)) return;
+
+      if (!workoutHistory[dayConfig.day][exerciseName]) {
+        workoutHistory[dayConfig.day][exerciseName] = {};
+      }
+
+      let currentLog = workoutHistory[dayConfig.day][exerciseName][setNumber];
+      const prevLift = getMostRecentPreviousLift(exerciseName, setNumber, todayStr, sortedDatesDesc);
+      let prevW = prevLift ? prevLift.weight : (currentLog?.prevWeight || currentLog?.weight || null);
+      let prevR = prevLift ? prevLift.reps : (currentLog?.prevReps || currentLog?.reps || null);
+
+      if (!prevLift && currentLog && currentLog.dateStamp && currentLog.dateStamp !== todayStr) {
+        prevW = currentLog.weight;
+        prevR = currentLog.reps;
+      }
+
+      workoutHistory[dayConfig.day][exerciseName][setNumber] = {
+        dateStamp: todayStr,
+        weight: weight || "0",
+        reps: reps || "0",
+        saveTimestamp: saveTime,
+        prevWeight: prevW,
+        prevReps: prevR,
+        tag: setTag,
+        rpe: rpeValue
+      };
+
+      if (!historicalLog[todayStr]) historicalLog[todayStr] = {};
+      if (!historicalLog[todayStr][exerciseName]) historicalLog[todayStr][exerciseName] = {};
+      historicalLog[todayStr][exerciseName][setNumber] = {
+        weight: weight || "0",
+        reps: reps || "0",
+        saveTimestamp: saveTime,
+        tag: setTag,
+        rpe: rpeValue
+      };
+
+      // Attendance: only count genuinely new set entries (not re-saves)
+      const wasNewEntry = !(currentLog && currentLog.dateStamp === todayStr);
+      if (wasNewEntry) {
+        if (!attendanceHistory[todayStr]) attendanceHistory[todayStr] = 0;
+        attendanceHistory[todayStr] += 1;
+      }
+
+      // 🏆 PR DETECTION
+      if (typeof detectAndRecordPR === "function") {
+        const pr = detectAndRecordPR(exerciseName, weight, reps);
+        if (pr) prsDetected.push(pr);
+      }
+    });
+
+    persistHistory();
+    persistHistoricalLog();
+    persistAttendanceHistory();
+    saveMessage.textContent = `Workout saved! Entry can be edited for 10 mins. Afterwards, it will lock until your next ${dayConfig.day} session.`;
+    saveMessage.style.color = "#36e28a";
+    renderWorkoutDay();
+
+    // Celebrate best PR
+    if (prsDetected.length > 0 && typeof celebratePR === "function") {
+      const best = prsDetected.reduce((a, b) => (b.current.weight > a.current.weight ? b : a));
+      celebratePR(best);
     }
 
-    workoutHistory[dayConfig.day][exerciseName][setNumber] = {
-      dateStamp: todayStr,
-      weight: weight || "0",
-      reps: reps || "0",
-      saveTimestamp: saveTime,
-      prevWeight: prevW,
-      prevReps: prevR,
-      tag: setTag,
-      rpe: rpeValue
-    };
+    // Bypass 10s stats memoization cache immediately after saving
+    if (typeof renderStats === "function") renderStats(true);
 
-    if (!historicalLog[todayStr]) historicalLog[todayStr] = {};
-    if (!historicalLog[todayStr][exerciseName]) historicalLog[todayStr][exerciseName] = {};
-    historicalLog[todayStr][exerciseName][setNumber] = {
-      weight: weight || "0",
-      reps: reps || "0",
-      saveTimestamp: saveTime,
-      tag: setTag,
-      rpe: rpeValue
-    };
-
-    // Attendance: only count genuinely new set entries (not re-saves)
-    const wasNewEntry = !(currentLog && currentLog.dateStamp === todayStr);
-    if (wasNewEntry) {
-      if (!attendanceHistory[todayStr]) attendanceHistory[todayStr] = 0;
-      attendanceHistory[todayStr] += 1;
+    // Auto-start rest timer after saving
+    if (typeof DeadryxTimer !== 'undefined' && !DeadryxTimer.isRunning) {
+      DeadryxTimer.start();
     }
 
-    // 🏆 PR DETECTION
-    if (typeof detectAndRecordPR === "function") {
-      const pr = detectAndRecordPR(exerciseName, weight, reps);
-      if (pr) prsDetected.push(pr);
-    }
-  });
-
-  persistHistory();
-  persistHistoricalLog();
-  persistAttendanceHistory();
-  saveMessage.textContent = `Workout saved! Entry can be edited for 10 mins. Afterwards, it will lock until your next ${dayConfig.day} session.`;
-  saveMessage.style.color = "#36e28a";
-  renderWorkoutDay();
-
-  // Celebrate best PR
-  if (prsDetected.length > 0 && typeof celebratePR === "function") {
-    const best = prsDetected.reduce((a, b) => (b.current.weight > a.current.weight ? b : a));
-    celebratePR(best);
+    // Trigger Google Drive Cloud Sync
+    triggerSync();
+  } finally {
+    setTimeout(() => {
+      _isSavingWorkout = false;
+      if (saveWorkoutBtn) saveWorkoutBtn.disabled = false;
+    }, 350);
   }
-
-  // Refresh stats if available
-  if (typeof renderStats === "function") renderStats();
-
-  // Auto-start rest timer after saving
-  if (typeof DeadryxTimer !== 'undefined' && !DeadryxTimer.isRunning) {
-    DeadryxTimer.start();
-  }
-
-  // Trigger Google Drive Cloud Sync
-  triggerSync();
 }
 
 // Auto-refresh lock status countdown every 30 seconds (guarded against interrupting typing/modals)
@@ -762,8 +853,8 @@ function syncLocalExercisesInputs() {
     const nameInput = row.querySelector(".js-modal-exercise-name");
     const setsInput = row.querySelector(".js-modal-exercise-sets");
     if (nameInput && setsInput && localExercises[idx]) {
-      localExercises[idx].name = nameInput.value.trim();
-      localExercises[idx].sets = parseInt(setsInput.value, 10) || 3;
+      localExercises[idx].name = nameInput.value.trim().slice(0, 100);
+      localExercises[idx].sets = Math.min(15, Math.max(1, parseInt(setsInput.value, 10) || 3));
     }
   });
 }
@@ -777,25 +868,31 @@ function renderModalExercises() {
     return;
   }
 
+  const esc = typeof window.escapeHtml === "function"
+    ? window.escapeHtml
+    : (s => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/'/g, "&#39;"));
+
   localExercises.forEach((ex, idx) => {
-    const safeName = ex.name.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const safeName = esc(ex.name);
+    const safeMuscle = esc(ex.muscle);
+    const safeSets = Math.min(15, Math.max(1, parseInt(ex.sets, 10) || 3));
     const row = document.createElement("div");
     row.className = "edit-log-row";
     row.dataset.index = idx;
     
     row.innerHTML = `
       <div class="sort-btn-group">
-        <button type="button" class="sort-btn js-move-up" title="Move Up" ${idx === 0 ? 'disabled style="opacity: 0.3; cursor: not-allowed;"' : ''}>▲</button>
-        <button type="button" class="sort-btn js-move-down" title="Move Down" ${idx === localExercises.length - 1 ? 'disabled style="opacity: 0.3; cursor: not-allowed;"' : ''}>▼</button>
+        <button type="button" class="sort-btn js-move-up" aria-label="Move ${safeName} up" title="Move Up" ${idx === 0 ? 'disabled style="opacity: 0.3; cursor: not-allowed;"' : ''}>▲</button>
+        <button type="button" class="sort-btn js-move-down" aria-label="Move ${safeName} down" title="Move Down" ${idx === localExercises.length - 1 ? 'disabled style="opacity: 0.3; cursor: not-allowed;"' : ''}>▼</button>
       </div>
-      <span class="modal-muscle-badge" data-muscle="${ex.muscle}">${ex.muscle}</span>
+      <span class="modal-muscle-badge" data-muscle="${safeMuscle}">${safeMuscle}</span>
       <div class="input-group" style="flex: 3; margin: 0;">
-        <input type="text" class="field-input js-modal-exercise-name" placeholder="Exercise name" list="popularExercisesDatalist" autocomplete="off" value="${safeName}" style="width: 100%;">
+        <input type="text" class="field-input js-modal-exercise-name" maxlength="100" aria-label="Exercise name" placeholder="Exercise name" list="popularExercisesDatalist" autocomplete="off" value="${safeName}" style="width: 100%;">
       </div>
       <div class="input-group" style="flex: 0.8; margin: 0; min-width: 50px;">
-        <input type="number" class="field-input js-modal-exercise-sets" placeholder="Sets" min="1" max="15" value="${ex.sets || 3}" style="width: 100%; text-align: center;">
+        <input type="number" class="field-input js-modal-exercise-sets" aria-label="Number of sets" placeholder="Sets" min="1" max="15" value="${safeSets}" style="width: 100%; text-align: center;">
       </div>
-      <button type="button" class="js-modal-remove-row-btn" aria-label="Remove exercise" style="margin-left: auto;">
+      <button type="button" class="js-modal-remove-row-btn" aria-label="Remove ${safeName}" style="margin-left: auto;">
         🗑️
       </button>
     `;
@@ -857,8 +954,9 @@ if (modalMuscleSelect) {
 if (modalAddNewExerciseBtn) {
   modalAddNewExerciseBtn.addEventListener("click", () => {
     const muscle = modalMuscleSelect ? modalMuscleSelect.value : "";
-    const name = modalNewExerciseName ? modalNewExerciseName.value.trim() : "";
-    const sets = modalNewExerciseSets ? parseInt(modalNewExerciseSets.value, 10) : 3;
+    const name = modalNewExerciseName ? modalNewExerciseName.value.trim().slice(0, 100) : "";
+    const rawSets = modalNewExerciseSets ? parseInt(modalNewExerciseSets.value, 10) : 3;
+    const sets = Math.min(15, Math.max(1, Number.isFinite(rawSets) ? rawSets : 3));
 
     if (!muscle) {
       alert("Please select a muscle group.");
@@ -874,7 +972,7 @@ if (modalAddNewExerciseBtn) {
     localExercises.push({
       name: name,
       muscle: muscle,
-      sets: sets || 3,
+      sets: sets,
       originalName: ""
     });
 
@@ -1600,10 +1698,11 @@ function mergeAIWorkoutPlan(data) {
 
     data.customExercises.forEach(ex => {
       if (!ex.name) return;
-      const cleanName = ex.name.trim();
-      const cleanMuscle = ex.muscle ? ex.muscle.trim() : "Other";
-      const sets = parseInt(ex.sets, 10) || 3;
-      const specificDay = ex.specificDay ? ex.specificDay.trim() : null;
+      const cleanName = String(ex.name).trim().slice(0, 100);
+      if (!cleanName) return;
+      const cleanMuscle = ex.muscle ? String(ex.muscle).trim().slice(0, 50) : "Other";
+      const sets = Math.min(15, Math.max(1, parseInt(ex.sets, 10) || 3));
+      const specificDay = ex.specificDay ? String(ex.specificDay).trim().slice(0, 30) : null;
 
       // Match by name AND specificDay so same exercise on another day is preserved
       const existingIdx = customExercises.findIndex(c =>
@@ -1656,28 +1755,38 @@ function mergeAIWorkoutPlan(data) {
       localStorage.setItem("deadryx-bmi-profile-v1", JSON.stringify(existingProfile));
 
       if (p.targetWeightKg) {
-        const targetObj = {
-          targetWeight: parseFloat(p.targetWeightKg),
-          targetUnit: "kg",
-          deadlineDate: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-        };
-        localStorage.setItem("deadryx-bmi-target-v1", JSON.stringify(targetObj));
+        const tw = parseFloat(p.targetWeightKg);
+        if (Number.isFinite(tw) && tw > 0 && tw <= 500) {
+          const targetObj = {
+            weight: tw,
+            targetWeight: tw,
+            targetUnit: "kg",
+            deadlineDate: (typeof window.getLocalDateStr === "function")
+              ? window.getLocalDateStr(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000))
+              : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+          };
+          localStorage.setItem("deadryx-bmi-target-v1", JSON.stringify(targetObj));
+        }
       }
 
       if (p.weightKg && p.heightCm) {
         const heightM = parseFloat(p.heightCm) / 100;
         const weightKg = parseFloat(p.weightKg);
-        const bmi = weightKg / (heightM * heightM);
-        const bmiHistory = JSON.parse(localStorage.getItem("deadryx-bmi-history-v1")) || [];
-        const todayStr = new Date().toISOString().split("T")[0];
-        if (!bmiHistory.some(h => h.date === todayStr)) {
-          bmiHistory.push({
-            date: todayStr,
-            weightKg: weightKg,
-            heightM: heightM,
-            bmi: parseFloat(bmi.toFixed(1))
-          });
-          localStorage.setItem("deadryx-bmi-history-v1", JSON.stringify(bmiHistory));
+        if (Number.isFinite(heightM) && heightM > 0 && Number.isFinite(weightKg) && weightKg > 0) {
+          const bmi = weightKg / (heightM * heightM);
+          const bmiHistory = JSON.parse(localStorage.getItem("deadryx-bmi-history-v1")) || [];
+          const todayStr = (typeof window.getLocalDateStr === "function")
+            ? window.getLocalDateStr()
+            : new Date().toISOString().split("T")[0];
+          if (!bmiHistory.some(h => h.date === todayStr)) {
+            bmiHistory.push({
+              date: todayStr,
+              weightKg: weightKg,
+              heightM: heightM,
+              bmi: parseFloat(bmi.toFixed(1))
+            });
+            localStorage.setItem("deadryx-bmi-history-v1", JSON.stringify(bmiHistory));
+          }
         }
       }
       result.bmiUpdated = true;
@@ -1962,8 +2071,19 @@ async function handleUploadedAIPlanFile(file) {
   }
 
   try {
+    const MAX_AI_PLAN_BYTES = 5 * 1024 * 1024;
+    if (file.size <= 0) {
+      throw new Error("Selected file is empty.");
+    }
+    if (file.size > MAX_AI_PLAN_BYTES) {
+      throw new Error("Workout plan JSON exceeds the 5 MB size limit.");
+    }
+
     const text = await file.text();
-    const data = JSON.parse(text);
+    const rawParsed = JSON.parse(text);
+    const data = typeof window.sanitizeParsedJson === "function"
+      ? window.sanitizeParsedJson(rawParsed)
+      : rawParsed;
 
     // Validate structure & normalize backup or AI plan keys
     const splitData = data.split || data["deadryx-split-config-v1"];
@@ -2066,13 +2186,14 @@ function resetAndApplyAIWorkoutPlan(data) {
   if (Array.isArray(data.customExercises)) {
     data.customExercises.forEach(ex => {
       if (!ex.name) return;
-      const cleanName = ex.name.trim();
-      const specificDay = ex.specificDay ? ex.specificDay.trim() : null;
+      const cleanName = String(ex.name).trim().slice(0, 100);
+      if (!cleanName) return;
+      const specificDay = ex.specificDay ? String(ex.specificDay).trim().slice(0, 30) : null;
       customExercises.push({
         name: cleanName,
-        muscle: ex.muscle ? ex.muscle.trim() : "Other",
+        muscle: ex.muscle ? String(ex.muscle).trim().slice(0, 50) : "Other",
         specificDay: specificDay,
-        sets: parseInt(ex.sets, 10) || 3
+        sets: Math.min(15, Math.max(1, parseInt(ex.sets, 10) || 3))
       });
       if (specificDay) {
         if (!exerciseOrder[specificDay]) exerciseOrder[specificDay] = [];
@@ -2100,25 +2221,35 @@ function resetAndApplyAIWorkoutPlan(data) {
       localStorage.setItem("deadryx-bmi-profile-v1", JSON.stringify(profile));
 
       if (p.targetWeightKg) {
-        const targetObj = {
-          targetWeight: parseFloat(p.targetWeightKg),
-          targetUnit: "kg",
-          deadlineDate: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-        };
-        localStorage.setItem("deadryx-bmi-target-v1", JSON.stringify(targetObj));
+        const tw = parseFloat(p.targetWeightKg);
+        if (Number.isFinite(tw) && tw > 0 && tw <= 500) {
+          const targetObj = {
+            weight: tw,
+            targetWeight: tw,
+            targetUnit: "kg",
+            deadlineDate: (typeof window.getLocalDateStr === "function")
+              ? window.getLocalDateStr(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000))
+              : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+          };
+          localStorage.setItem("deadryx-bmi-target-v1", JSON.stringify(targetObj));
+        }
       }
 
       if (p.weightKg && p.heightCm) {
         const heightM = parseFloat(p.heightCm) / 100;
         const weightKg = parseFloat(p.weightKg);
-        const bmi = weightKg / (heightM * heightM);
-        const history = [{
-          date: new Date().toISOString().split("T")[0],
-          weightKg: weightKg,
-          heightM: heightM,
-          bmi: parseFloat(bmi.toFixed(1))
-        }];
-        localStorage.setItem("deadryx-bmi-history-v1", JSON.stringify(history));
+        if (Number.isFinite(heightM) && heightM > 0 && Number.isFinite(weightKg) && weightKg > 0) {
+          const bmi = weightKg / (heightM * heightM);
+          const history = [{
+            date: (typeof window.getLocalDateStr === "function")
+              ? window.getLocalDateStr()
+              : new Date().toISOString().split("T")[0],
+            weightKg: weightKg,
+            heightM: heightM,
+            bmi: parseFloat(bmi.toFixed(1))
+          }];
+          localStorage.setItem("deadryx-bmi-history-v1", JSON.stringify(history));
+        }
       }
     } catch (e) {
       console.warn("BMI profile reset note:", e);
@@ -2299,7 +2430,7 @@ function isUserSignedIn() {
         return true;
       }
     }
-    const userInfo = localStorage.getItem("gdrive_user_info");
+    const userInfo = localStorage.getItem("gdrive_user_profile");
     if (userInfo) return true;
     if (typeof gapi !== "undefined" && gapi.client && typeof gapi.client.getToken === "function" && gapi.client.getToken()) {
       return true;
@@ -2391,12 +2522,39 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Automatic Trigger: Show when user lands on site if NOT signed in and NOT previously seen
-  if (!isUserSignedIn() && localStorage.getItem(WELCOME_SEEN_KEY) !== "true") {
+  const hasSeenWelcome = typeof window.safeStorageGet === "function"
+    ? window.safeStorageGet(WELCOME_SEEN_KEY) === "true"
+    : localStorage.getItem(WELCOME_SEEN_KEY) === "true";
+  if (!isUserSignedIn() && !hasSeenWelcome) {
     // Small delay (700ms) after landing for smooth entrance
     setTimeout(() => {
-      if (!isUserSignedIn() && localStorage.getItem(WELCOME_SEEN_KEY) !== "true") {
+      const seenNow = typeof window.safeStorageGet === "function"
+        ? window.safeStorageGet(WELCOME_SEEN_KEY) === "true"
+        : localStorage.getItem(WELCOME_SEEN_KEY) === "true";
+      if (!isUserSignedIn() && !seenNow) {
         openWelcomeModal();
       }
     }, 700);
   }
+});
+
+// Synchronize UI across open tabs when localStorage updates elsewhere
+window.addEventListener("storage", (e) => {
+  const watched = new Set([
+    SPLIT_CONFIG_KEY, STORAGE_KEY, HISTORICAL_KEY,
+    ATTENDANCE_KEY, CUSTOM_EXERCISES_KEY, HIDDEN_EXERCISES_KEY, EXERCISE_ORDER_KEY
+  ]);
+  if (!watched.has(e.key)) return;
+  workoutPlan = loadWorkoutPlan();
+  workoutHistory = loadHistory();
+  attendanceHistory = loadAttendanceHistory();
+  historicalLog = loadHistoricalLog();
+  customExercises = loadCustomExercises();
+  hiddenExercises = loadHiddenExercises();
+  exerciseOrder = loadExerciseOrder();
+  renderSidebarSplit();
+  renderCalendar();
+  renderWorkoutDay();
+  renderAttendance();
+  if (typeof renderStats === "function") renderStats(true);
 });

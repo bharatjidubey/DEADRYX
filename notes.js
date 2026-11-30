@@ -103,7 +103,9 @@ function initNotes() {
 
 function loadNotes() {
   try {
-    const raw = localStorage.getItem(NOTES_KEY);
+    const raw = (typeof window.safeStorageGet === "function")
+      ? window.safeStorageGet(NOTES_KEY)
+      : localStorage.getItem(NOTES_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch (error) { return {}; }
 }
@@ -111,13 +113,24 @@ function loadNotes() {
 function saveNotes() {
   if (!notesArea) return;
   const allNotes = loadNotes();
-  allNotes[exerciseName] = notesArea.value;
-  localStorage.setItem(NOTES_KEY, JSON.stringify(allNotes));
-  triggerSync();
+  const MAX_NOTE_CHARS = 20000;
+  let content = notesArea.value || "";
+  if (content.length > MAX_NOTE_CHARS) {
+    content = content.slice(0, MAX_NOTE_CHARS);
+    notesArea.value = content;
+    if (typeof window.showToast === "function") {
+      window.showToast("Notes capped at 20,000 characters.", "warning");
+    }
+  }
+  allNotes[exerciseName] = content;
+  const savedOk = (typeof window.safeStorageSet === "function")
+    ? window.safeStorageSet(NOTES_KEY, JSON.stringify(allNotes))
+    : (() => { localStorage.setItem(NOTES_KEY, JSON.stringify(allNotes)); return true; })();
+  if (savedOk) triggerSync();
 
   if (saveIndicator) {
-    saveIndicator.textContent = "Saved";
-    saveIndicator.className = "save-indicator visible saved";
+    saveIndicator.textContent = savedOk ? "Saved" : "Storage unavailable";
+    saveIndicator.className = savedOk ? "save-indicator visible saved" : "save-indicator visible";
     if (saveIndicatorTimeout) clearTimeout(saveIndicatorTimeout);
     saveIndicatorTimeout = setTimeout(() => {
       saveIndicator.classList.remove("visible");
@@ -125,67 +138,77 @@ function saveNotes() {
   }
 }
 
-editNotesBtn.addEventListener("click", () => {
-  isEditing = !isEditing;
+if (editNotesBtn && notesArea) {
+  editNotesBtn.addEventListener("click", () => {
+    isEditing = !isEditing;
 
-  if (isEditing) {
-    notesArea.disabled = false;
-    notesArea.classList.add("editable");
-    notesArea.focus();
+    if (isEditing) {
+      notesArea.disabled = false;
+      notesArea.classList.add("editable");
+      notesArea.focus();
 
-    if (notesArea.value.trim() === "") {
-      notesArea.value = "💪 ";
-    }
+      if (notesArea.value.trim() === "") {
+        notesArea.value = "💪 ";
+      }
 
-    editNotesBtn.textContent = "Done Editing";
-    editNotesBtn.style.background = "linear-gradient(135deg, var(--green), #5ceda2)";
-    editNotesBtn.style.color = "#0b1119";
-  } else {
-    notesArea.disabled = true;
-    notesArea.classList.remove("editable");
-    editNotesBtn.textContent = "Edit Notes";
-    editNotesBtn.style.background = "";
-    editNotesBtn.style.color = "";
-
-    if (autoSaveTimeout) clearTimeout(autoSaveTimeout);
-    saveNotes();
-  }
-});
-
-notesArea.addEventListener("input", () => {
-  saveIndicator.textContent = "Saving...";
-  saveIndicator.className = "save-indicator visible saving";
-
-  if (autoSaveTimeout) {
-    clearTimeout(autoSaveTimeout);
-  }
-
-  autoSaveTimeout = setTimeout(() => {
-    saveNotes();
-  }, 750);
-});
-
-notesArea.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-
-    const cursorPos = notesArea.selectionStart;
-    const textBeforeCursor = notesArea.value.substring(0, cursorPos);
-    const textAfterCursor = notesArea.value.substring(notesArea.selectionEnd);
-
-    const lines = textBeforeCursor.split('\n');
-    const currentLine = lines[lines.length - 1];
-
-    if (currentLine.trim() === "💪") {
-      const newTextBefore = textBeforeCursor.substring(0, cursorPos - currentLine.length);
-      notesArea.value = newTextBefore + "\n" + textAfterCursor;
-      notesArea.selectionStart = notesArea.selectionEnd = newTextBefore.length + 1;
+      editNotesBtn.textContent = "Done Editing";
+      editNotesBtn.style.background = "linear-gradient(135deg, var(--green), #5ceda2)";
+      editNotesBtn.style.color = "#0b1119";
     } else {
-      notesArea.value = textBeforeCursor + "\n💪 " + textAfterCursor;
-      notesArea.selectionStart = notesArea.selectionEnd = cursorPos + 4;
+      notesArea.disabled = true;
+      notesArea.classList.remove("editable");
+      editNotesBtn.textContent = "Edit Notes";
+      editNotesBtn.style.background = "";
+      editNotesBtn.style.color = "";
+
+      if (autoSaveTimeout) clearTimeout(autoSaveTimeout);
+      saveNotes();
+    }
+  });
+
+  notesArea.addEventListener("input", () => {
+    if (saveIndicator) {
+      saveIndicator.textContent = "Saving...";
+      saveIndicator.className = "save-indicator visible saving";
     }
 
-    saveNotes();
+    if (autoSaveTimeout) {
+      clearTimeout(autoSaveTimeout);
+    }
+
+    autoSaveTimeout = setTimeout(() => {
+      saveNotes();
+    }, 750);
+  });
+
+  notesArea.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+
+      const cursorPos = notesArea.selectionStart;
+      const textBeforeCursor = notesArea.value.substring(0, cursorPos);
+      const textAfterCursor = notesArea.value.substring(notesArea.selectionEnd);
+
+      const lines = textBeforeCursor.split('\n');
+      const currentLine = lines[lines.length - 1];
+
+      if (currentLine.trim() === "💪") {
+        const newTextBefore = textBeforeCursor.substring(0, cursorPos - currentLine.length);
+        notesArea.value = newTextBefore + "\n" + textAfterCursor;
+        notesArea.selectionStart = notesArea.selectionEnd = newTextBefore.length + 1;
+      } else {
+        notesArea.value = textBeforeCursor + "\n💪 " + textAfterCursor;
+        notesArea.selectionStart = notesArea.selectionEnd = cursorPos + 4;
+      }
+
+      saveNotes();
+    }
+  });
+}
+
+window.addEventListener("storage", (e) => {
+  if (e.key === NOTES_KEY && !isEditing) {
+    initNotes();
   }
 });
 

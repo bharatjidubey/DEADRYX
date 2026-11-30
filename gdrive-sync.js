@@ -14,7 +14,12 @@ function sanitizeGoogleImageUrl(url) {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'https:') return '';
-    return parsed.href;
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleHost =
+      host === 'googleusercontent.com' || host.endsWith('.googleusercontent.com') ||
+      host === 'google.com' || host.endsWith('.google.com') ||
+      host === 'ggpht.com' || host.endsWith('.ggpht.com');
+    return isGoogleHost ? parsed.href : '';
   } catch {
     return '';
   }
@@ -37,7 +42,23 @@ function escapeHtml(str) {
 function getValidGapiToken() {
   if (typeof gapi === 'undefined' || !gapi.client || typeof gapi.client.getToken !== 'function') return null;
   const token = gapi.client.getToken();
-  return (token && token.access_token) ? token : null;
+  if (!token || !token.access_token) return null;
+
+  try {
+    const savedRaw = localStorage.getItem("gdrive_access_token");
+    if (savedRaw) {
+      const parsed = JSON.parse(savedRaw);
+      if (parsed && parsed.expires_at && Date.now() >= parsed.expires_at) {
+        gapi.client.setToken(null);
+        localStorage.removeItem("gdrive_access_token");
+        updateSyncStatus("Session Expired - Sign in again");
+        return null;
+      }
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return token;
 }
 
 let tokenClient;
@@ -322,18 +343,32 @@ function updateSidebarProfileUI(data) {
     if (data.picture) {
       const safePicUrl = sanitizeGoogleImageUrl(data.picture);
       if (safePicUrl) {
-        const fallbackHtml = `<div style="display: none; width: 100%; height: 100%; border-radius: 50%; background: linear-gradient(135deg, var(--green), #93c5fd); color: #0c1425; place-items: center; font-weight: 700; font-size: 1.1rem;">${firstInitial}</div>`;
-        const imgHtml = `<img src="${safePicUrl}" alt="${safeName}" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.style.display='none'; this.nextElementSibling.style.display='grid';">${fallbackHtml}`;
+        const safeInitial = escapeHtml(firstInitial);
+        const renderAvatarNode = (targetEl) => {
+          targetEl.innerHTML = '';
+          const img = document.createElement('img');
+          img.src = safePicUrl;
+          img.alt = data.name || 'User';
+          img.setAttribute('referrerpolicy', 'no-referrer');
+          img.style.cssText = 'width: 100%; height: 100%; border-radius: 50%; object-fit: cover;';
 
-        avatarEl.innerHTML = imgHtml;
-        avatarEl.style.background = "none";
-        avatarEl.style.padding = "0";
+          const fallbackDiv = document.createElement('div');
+          fallbackDiv.style.cssText = 'display: none; width: 100%; height: 100%; border-radius: 50%; background: linear-gradient(135deg, var(--green), #93c5fd); color: #0c1425; place-items: center; font-weight: 700; font-size: 1.1rem;';
+          fallbackDiv.textContent = safeInitial;
 
-        mobileAvatarCircles.forEach(el => {
-          el.innerHTML = imgHtml;
-          el.style.background = "none";
-          el.style.padding = "0";
-        });
+          img.addEventListener('error', () => {
+            img.style.display = 'none';
+            fallbackDiv.style.display = 'grid';
+          });
+
+          targetEl.appendChild(img);
+          targetEl.appendChild(fallbackDiv);
+          targetEl.style.background = 'none';
+          targetEl.style.padding = '0';
+        };
+
+        renderAvatarNode(avatarEl);
+        mobileAvatarCircles.forEach(renderAvatarNode);
       } else {
         avatarEl.textContent = firstInitial;
         avatarEl.style.background = "linear-gradient(135deg, var(--green), #93c5fd)";
@@ -494,10 +529,27 @@ function processDriveDataAndSaveLocal(driveData) {
 
   localStorage.setItem("deadryx-historical-log-v1", JSON.stringify(localHistoricalLog));
 
-  // Restore app state
-  if (driveData._appState) {
-    for (const k in driveData._appState) {
-      localStorage.setItem(k, driveData._appState[k]);
+  // Restore allowlisted app state keys only
+  const allowedKeys = new Set(
+    (typeof window !== 'undefined' && Array.isArray(window.BACKUP_KEYS))
+      ? window.BACKUP_KEYS
+      : [
+          "deadryx-workout-history-v1", "deadryx-attendance-v1", "deadryx-historical-log-v1",
+          "deadryx-custom-exercises-v1", "deadryx-hidden-exercises-v1", "deadryx-split-config-v1",
+          "deadryx-targets-v1", "deadryx-notes-v1", "deadryx-pr-records-v1",
+          "deadryx-bmi-history-v1", "deadryx-bmi-profile-v1", "deadryx-bmi-target-v1",
+          "deadryx-exercise-order-v1", "deadryx-media-sync-v1", "deadryx-timer-prefs-v1",
+          "deadryx-last-write-v1", "deadryx-theme-v1"
+        ]
+  );
+
+  if (driveData._appState && typeof driveData._appState === 'object') {
+    for (const k of Object.keys(driveData._appState)) {
+      if (!allowedKeys.has(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      const val = driveData._appState[k];
+      if (typeof val === 'string') {
+        localStorage.setItem(k, val);
+      }
     }
   }
 }
@@ -657,6 +709,7 @@ async function uploadMemoriesToDrive() {
             fileName: fileName,
             mimeType: item.file.type
           };
+          saveMediaSyncMap(syncMap);
           uploaded++;
         } else {
           console.error("Failed to upload memory:", fileName, res.status);
@@ -667,8 +720,6 @@ async function uploadMemoriesToDrive() {
     }
 
     if (uploaded > 0) {
-      saveMediaSyncMap(syncMap);
-      console.log(`Uploaded ${uploaded} memories to Google Drive.`);
       // Also update the main sync file so the sync map is backed up
       await uploadToDriveInternal();
     }
@@ -746,7 +797,6 @@ async function downloadMemoriesFromDrive() {
 
     if (downloaded > 0) {
       saveMediaSyncMap(syncMap);
-      console.log(`Downloaded ${downloaded} memories from Google Drive.`);
       // Re-render the timeline if available
       if (window.MemoriesDB.renderTimeline) {
         await window.MemoriesDB.renderTimeline();
@@ -775,7 +825,6 @@ async function fetchAndSyncFromDrive() {
       const cloudSyncTime = data?._meta?.lastSync;
       
       if (localWriteTime && cloudSyncTime && new Date(localWriteTime) > new Date(cloudSyncTime)) {
-        console.log("Local changes are newer than Drive. Uploading instead of downloading.");
         await performUploadToDrive();
       } else {
         processDriveDataAndSaveLocal(data);
@@ -910,7 +959,6 @@ async function performUploadToDrive() {
 // ================== AUTO-SYNC ON RECONNECT ==================
 window.addEventListener('online', () => {
   if (localStorage.getItem("gdrive_access_token") && getValidGapiToken()) {
-    console.log("Internet reconnected. Syncing to Drive...");
     fetchAndSyncFromDrive();
   }
 });
