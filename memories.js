@@ -41,7 +41,8 @@ const initDB = () => {
  * Accepts either a raw File object or a pre-built media object (from Drive download).
  * Pre-built objects must have: { file, type, timestamp, dateStr }
  */
-const saveMedia = (fileOrObj) => {
+const saveMedia = async (fileOrObj) => {
+  if (!db) await initDB();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], "readwrite");
     const store = transaction.objectStore(STORE_NAME);
@@ -76,7 +77,8 @@ const saveMedia = (fileOrObj) => {
   });
 };
 
-const getAllMedia = () => {
+const getAllMedia = async () => {
+  if (!db) await initDB();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], "readonly");
     const store = transaction.objectStore(STORE_NAME);
@@ -90,7 +92,8 @@ const getAllMedia = () => {
   });
 };
 
-const deleteMedia = (id) => {
+const deleteMedia = async (id) => {
+  if (!db) await initDB();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([STORE_NAME], "readwrite");
     const store = transaction.objectStore(STORE_NAME);
@@ -102,6 +105,10 @@ const deleteMedia = (id) => {
 
 // Track active Object URLs to prevent browser memory leaks
 let activeObjectUrls = [];
+window.addEventListener('pagehide', () => {
+  activeObjectUrls.forEach(url => URL.revokeObjectURL(url));
+  activeObjectUrls = [];
+});
 
 // ==========================================
 // Upload Toast Notification System

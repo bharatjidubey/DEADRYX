@@ -65,6 +65,7 @@ function getLocalDateStr(dateInput = new Date()) {
 window.getLocalDateStr = getLocalDateStr;
 
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+window.FORBIDDEN_JSON_KEYS = FORBIDDEN_JSON_KEYS;
 
 function sanitizeParsedJson(val) {
   if (val === null || typeof val !== "object") return val;
@@ -319,7 +320,10 @@ function importAllData(file) {
           ["attendance", "deadryx-attendance-v1"],
           ["prRecords", "deadryx-pr-records-v1"],
           ["targets", "deadryx-targets-v1"],
-          ["notes", "deadryx-notes-v1"]
+          ["notes", "deadryx-notes-v1"],
+          ["bmiHistory", "deadryx-bmi-history-v1"],
+          ["bmiProfile", "deadryx-bmi-profile-v1"],
+          ["bmiTarget", "deadryx-bmi-target-v1"]
         ];
         schemaAliases.forEach(([alias, storageKey]) => {
           if (data[alias] !== undefined && data[storageKey] === undefined) {
@@ -466,7 +470,14 @@ function buildNotificationsSummary() {
     }
   } catch {}
 
-  const hasSync = Boolean(safeStorageGet("gdrive_access_token"));
+  let hasSync = false;
+  try {
+    const rawToken = safeStorageGet("gdrive_access_token");
+    if (rawToken) {
+      const parsedToken = JSON.parse(rawToken);
+      hasSync = Boolean(parsedToken && parsedToken.access_token && (!parsedToken.expires_at || Date.now() < parsedToken.expires_at));
+    }
+  } catch {}
   items.push({
     title: "Data & Backup Status",
     detail: !isStorageAvailable()

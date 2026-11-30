@@ -22,7 +22,11 @@ let currentActiveIndices = [];
 let hoveredDotIndex = null;
 
 const params = new URLSearchParams(window.location.search);
-let exerciseName = params.get("exercise") || "";
+const FORBIDDEN_KEYS = (typeof window !== "undefined" && window.FORBIDDEN_JSON_KEYS)
+  ? window.FORBIDDEN_JSON_KEYS
+  : new Set(["__proto__", "constructor", "prototype"]);
+const rawParamExercise = (params.get("exercise") || "").trim();
+let exerciseName = FORBIDDEN_KEYS.has(rawParamExercise) ? "" : rawParamExercise;
 
 function safeEscape(str) {
   return (typeof window.escapeHtml === "function")
@@ -118,11 +122,17 @@ function initExerciseSelect() {
 }
 
 function switchExercise(newName) {
-  exerciseName = newName;
+  const clean = String(newName || "").trim();
+  if (!clean || FORBIDDEN_KEYS.has(clean)) return;
+  exerciseName = clean;
   if (exerciseTitle) {
     exerciseTitle.textContent = `${exerciseName} Progress`;
   }
-  const newUrl = new URL(window.location);
+  const select = document.getElementById("exerciseSelect");
+  if (select && select.value !== exerciseName) {
+    select.value = exerciseName;
+  }
+  const newUrl = new URL(window.location.href);
   newUrl.searchParams.set("exercise", exerciseName);
   window.history.replaceState({}, "", newUrl);
 
@@ -140,8 +150,34 @@ function loadHistoricalLog() {
 function loadTargets() {
   try {
     const raw = localStorage.getItem(TARGET_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (typeof window.sanitizeParsedJson === "function") ? window.sanitizeParsedJson(parsed) : parsed;
   } catch (error) { return {}; }
+}
+
+function getExerciseTarget(targets, exName, viewMode) {
+  if (!targets || typeof targets !== "object" || !exName) return null;
+  const cleanTarget = exName.trim().toLowerCase();
+  const matchKey = Object.keys(targets).find(k => k.trim().toLowerCase() === cleanTarget);
+  if (!matchKey) return null;
+  const entry = targets[matchKey];
+  if (!entry || typeof entry !== "object") return null;
+
+  const scoped = entry[viewMode];
+  if (scoped && (scoped.weight || scoped.targetWeight)) {
+    return {
+      weight: parseFloat(scoped.weight ?? scoped.targetWeight),
+      deadline: scoped.deadline || scoped.setDate || ""
+    };
+  }
+  if (entry.weight || entry.targetWeight) {
+    return {
+      weight: parseFloat(entry.weight ?? entry.targetWeight),
+      deadline: entry.deadline || entry.setDate || ""
+    };
+  }
+  return null;
 }
 
 function saveTargets(data) {
@@ -216,10 +252,9 @@ function parseDeadline(text) {
 function renderTargetBlock() {
   if (!targetWeightInput || !targetDateInput || !saveTargetBtn) return;
   const targets = loadTargets();
-  const exTargets = targets[exerciseName] || {};
-  const t = exTargets[currentViewMode];
+  const t = getExerciseTarget(targets, exerciseName, currentViewMode);
 
-  if (t && t.weight) {
+  if (t && Number.isFinite(t.weight) && t.weight > 0) {
     targetWeightInput.value = t.weight;
     targetDateInput.value = formatDeadline(t.deadline) || "";
 
@@ -228,7 +263,7 @@ function renderTargetBlock() {
       if (item.maxWeight > highestWeight) highestWeight = item.maxWeight;
     });
 
-    if (highestWeight >= parseFloat(t.weight)) {
+    if (highestWeight >= t.weight) {
       targetWeightInput.disabled = false;
       targetDateInput.disabled = false;
       saveTargetBtn.disabled = false;
@@ -301,8 +336,46 @@ function resetChartHoverState() {
   const ttEl = document.getElementById("chartjs-tooltip");
   if (ttEl) ttEl.classList.remove("visible");
   if (hadHover && chartInstance) {
-    chartInstance.draw();
+    chartInstance.update("none");
   }
+}
+
+function showChartEmptyState(message) {
+  const chartContainer = progressChartCanvas ? progressChartCanvas.closest(".chart-container") : null;
+  if (chartContainer) chartContainer.style.display = "none";
+  if (progressChartCanvas) progressChartCanvas.style.display = "none";
+  if (targetPanel) targetPanel.style.display = "flex";
+  if (emptyState) {
+    emptyState.textContent = message;
+    emptyState.style.display = "block";
+  }
+  currentFilteredData = [];
+  currentLabels = [];
+  currentFullDates = [];
+  currentDataPoints = [];
+  currentActiveIndices = [];
+  if (chartInstance) {
+    chartInstance.destroy();
+    chartInstance = null;
+  }
+  renderTargetBlock();
+}
+
+function formatIsoDisplayDate(dateStr, includeYear = false) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || "").trim());
+  if (m) {
+    const dt = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+    return dt.toLocaleDateString("en-US", includeYear
+      ? { month: "short", day: "numeric", year: "numeric" }
+      : { month: "short", day: "numeric" });
+  }
+  const parsed = new Date(dateStr);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toLocaleDateString("en-US", includeYear
+      ? { month: "short", day: "numeric", year: "numeric" }
+      : { month: "short", day: "numeric" });
+  }
+  return String(dateStr || "");
 }
 
 function renderChart(viewMode = "thisYear") {
@@ -312,17 +385,9 @@ function renderChart(viewMode = "thisYear") {
   if (existingTooltip) existingTooltip.classList.remove("visible");
 
   if (!historicalData.length) {
-    if (progressChartCanvas) progressChartCanvas.style.display = "none";
-    if (targetPanel) targetPanel.style.display = "flex";
-    if (emptyState) emptyState.style.display = "block";
-    currentFilteredData = [];
-    renderTargetBlock();
+    showChartEmptyState(`No historical data available for ${exerciseName} yet. Complete and save a workout to see your progress!`);
     return;
   }
-
-  if (progressChartCanvas) progressChartCanvas.style.display = "block";
-  if (targetPanel) targetPanel.style.display = "flex";
-  if (emptyState) emptyState.style.display = "none";
 
   let filteredData = historicalData;
 
@@ -338,22 +403,17 @@ function renderChart(viewMode = "thisYear") {
   }
 
   if (!filteredData.length) {
-    if (progressChartCanvas) progressChartCanvas.style.display = "none";
-    if (targetPanel) targetPanel.style.display = "flex";
-    if (emptyState) {
-      emptyState.style.display = "block";
-      emptyState.textContent = viewMode === "thisYear"
-        ? `No workout sessions recorded for ${exerciseName} this year (${new Date().getFullYear()}). Switch to 'Lifetime' or log a workout!`
-        : `No historical data available for ${exerciseName} yet. Complete and save a workout to see your progress!`;
-    }
-    currentFilteredData = [];
-    renderTargetBlock();
-    if (chartInstance) {
-      chartInstance.destroy();
-      chartInstance = null;
-    }
+    showChartEmptyState(viewMode === "thisYear"
+      ? `No workout sessions recorded for ${exerciseName} this year (${new Date().getFullYear()}). Switch to 'Lifetime' or log a workout!`
+      : `No historical data available for ${exerciseName} yet. Complete and save a workout to see your progress!`);
     return;
   }
+
+  const chartContainer = progressChartCanvas ? progressChartCanvas.closest(".chart-container") : null;
+  if (chartContainer) chartContainer.style.display = "flex";
+  if (progressChartCanvas) progressChartCanvas.style.display = "block";
+  if (targetPanel) targetPanel.style.display = "flex";
+  if (emptyState) emptyState.style.display = "none";
 
   currentFilteredData = filteredData;
   renderTargetBlock();
@@ -364,8 +424,8 @@ function renderChart(viewMode = "thisYear") {
 
   if (viewMode === "thisYear") {
     const currentYear = new Date().getFullYear();
-    const startOfYear = new Date(currentYear, 0, 1, 0, 0, 0);
-    const endOfYear = new Date(currentYear, 11, 31, 23, 59, 59);
+    const startOfYear = new Date(currentYear, 0, 1, 12, 0, 0);
+    const endOfYear = new Date(currentYear, 11, 31, 12, 0, 0);
 
     const dataMap = {};
     filteredData.forEach(item => {
@@ -384,16 +444,8 @@ function renderChart(viewMode = "thisYear") {
       dataPoints.push(dataMap[isoD] !== undefined ? dataMap[isoD] : null);
     }
   } else {
-    labels = filteredData.map(item => {
-      const [y, m, d] = item.date.split("-");
-      const dateObj = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10));
-      return dateObj.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    });
-    fullDates = filteredData.map(item => {
-      const [y, m, d] = item.date.split("-");
-      const dateObj = new Date(parseInt(y, 10), parseInt(m, 10) - 1, parseInt(d, 10));
-      return dateObj.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    });
+    labels = filteredData.map(item => formatIsoDisplayDate(item.date, false));
+    fullDates = filteredData.map(item => formatIsoDisplayDate(item.date, true));
     dataPoints = filteredData.map(item => item.maxWeight);
   }
 
@@ -417,6 +469,7 @@ function renderChart(viewMode = "thisYear") {
 
   if (chartInstance) {
     chartInstance.destroy();
+    chartInstance = null;
   }
 
   let latestThirdSetWeight = null;
@@ -430,25 +483,24 @@ function renderChart(viewMode = "thisYear") {
     if (matchKey && dayObj[matchKey]) {
       const sets = dayObj[matchKey];
       if (sets && sets["3"] && sets["3"].weight) {
-        latestThirdSetWeight = parseFloat(sets["3"].weight);
-        if (latestThirdSetWeight > 0) break;
+        const w3 = parseFloat(sets["3"].weight);
+        if (Number.isFinite(w3) && w3 > 0) {
+          latestThirdSetWeight = w3;
+          break;
+        }
       }
     }
   }
 
   const targets = loadTargets();
-  const t = targets[exerciseName] ? targets[exerciseName][currentViewMode] : null;
-  const currentTargetWeight = (t && t.weight) ? parseFloat(t.weight) : null;
+  const t = getExerciseTarget(targets, exerciseName, currentViewMode);
+  const currentTargetWeight = (t && Number.isFinite(t.weight) && t.weight > 0) ? t.weight : null;
 
   // Include logged data weights alongside target/reference lines so a lower target never clips dots
   const validWeights = dataPoints.filter(v => typeof v === "number" && Number.isFinite(v) && v > 0);
   const boundCandidates = [...validWeights];
-  if (currentTargetWeight !== null && Number.isFinite(currentTargetWeight) && currentTargetWeight > 0) {
-    boundCandidates.push(currentTargetWeight);
-  }
-  if (latestThirdSetWeight !== null && Number.isFinite(latestThirdSetWeight) && latestThirdSetWeight > 0) {
-    boundCandidates.push(latestThirdSetWeight);
-  }
+  if (currentTargetWeight !== null) boundCandidates.push(currentTargetWeight);
+  if (latestThirdSetWeight !== null) boundCandidates.push(latestThirdSetWeight);
   const highestRef = boundCandidates.length ? Math.max(...boundCandidates) : 0;
   const lowestRef = boundCandidates.length ? Math.min(...boundCandidates) : 0;
   const yAxisMax = highestRef > 0 ? Math.ceil(Math.max(highestRef * 1.12, highestRef + 2)) : undefined;
@@ -458,15 +510,18 @@ function renderChart(viewMode = "thisYear") {
 
   const customStickersPlugin = {
     id: 'customStickers',
-    afterDraw: (chart) => {
+    afterDatasetsDraw: (chart) => {
       const ctx = chart.ctx;
       const xAxis = chart.scales.x;
       const yAxis = chart.scales.y;
       const isLight = document.documentElement.getAttribute("data-theme") === "light";
 
+      let targetYPx = null;
+
       if (currentTargetWeight !== null && currentTargetWeight > 0) {
         const yPixel = yAxis.getPixelForValue(currentTargetWeight);
         if (yPixel >= yAxis.top && yPixel <= yAxis.bottom) {
+          targetYPx = yPixel;
           ctx.save();
           ctx.beginPath();
           ctx.setLineDash([5, 5]);
@@ -476,9 +531,10 @@ function renderChart(viewMode = "thisYear") {
           ctx.strokeStyle = "rgba(77, 163, 255, 0.7)";
           ctx.stroke();
 
-          ctx.font = "bold 13px 'Inter', sans-serif";
-          ctx.fillStyle = "rgba(77, 163, 255, 0.9)";
-          ctx.fillText("🎯 Target: " + currentTargetWeight + "kg", xAxis.left + 15, yPixel - 8);
+          ctx.font = "bold 12px 'Inter', sans-serif";
+          ctx.fillStyle = isLight ? "rgba(37, 99, 235, 0.95)" : "rgba(77, 163, 255, 0.92)";
+          const labelY = (yPixel - 8 < yAxis.top + 12) ? yPixel + 15 : yPixel - 8;
+          ctx.fillText("🎯 Target: " + currentTargetWeight + "kg", xAxis.left + 12, labelY);
           ctx.restore();
         }
       }
@@ -495,9 +551,13 @@ function renderChart(viewMode = "thisYear") {
           ctx.strokeStyle = "rgba(245, 201, 95, 0.7)";
           ctx.stroke();
 
-          ctx.font = "bold 13px 'Inter', sans-serif";
-          ctx.fillStyle = "rgba(245, 201, 95, 0.9)";
-          ctx.fillText("🏋️ Latest 3rd Set: " + latestThirdSetWeight + "kg", xAxis.left + 15, yPixel - 8);
+          ctx.font = "bold 12px 'Inter', sans-serif";
+          ctx.fillStyle = isLight ? "rgba(180, 83, 9, 0.95)" : "rgba(245, 201, 95, 0.92)";
+          const collides = targetYPx !== null && Math.abs(targetYPx - yPixel) < 18;
+          const labelText = "🏋️ Latest 3rd Set: " + latestThirdSetWeight + "kg";
+          const labelX = collides ? Math.max(xAxis.left + 12, xAxis.right - ctx.measureText(labelText).width - 12) : xAxis.left + 12;
+          const labelY = (yPixel - 8 < yAxis.top + 12) ? yPixel + 15 : yPixel - 8;
+          ctx.fillText(labelText, labelX, labelY);
           ctx.restore();
         }
       }
@@ -547,20 +607,11 @@ function renderChart(viewMode = "thisYear") {
   };
 
   if (typeof Chart === "undefined") {
-    if (progressChartCanvas) progressChartCanvas.style.display = "none";
-    if (emptyState) {
-      emptyState.textContent = "Chart library could not load offline. Please connect to the internet once or refresh to inspect graphs.";
-      emptyState.style.display = "block";
-    }
+    showChartEmptyState("Chart library could not load offline. Please connect to the internet once or refresh to inspect graphs.");
     return;
   }
-  if (progressChartCanvas) progressChartCanvas.style.display = "block";
 
   const ctx = progressChartCanvas.getContext("2d");
-
-  const gradient = ctx.createLinearGradient(0, 0, 0, 400);
-  gradient.addColorStop(0, "rgba(54, 226, 138, 0.4)");
-  gradient.addColorStop(1, "rgba(54, 226, 138, 0.0)");
 
   chartInstance = new Chart(ctx, {
     type: "line",
@@ -570,12 +621,20 @@ function renderChart(viewMode = "thisYear") {
         label: "Max Weight (kg)",
         data: dataPoints,
         borderColor: "#36e28a",
-        backgroundColor: gradient,
+        backgroundColor: (context) => {
+          const { chart } = context;
+          const { ctx: c, chartArea } = chart;
+          if (!chartArea) return "rgba(54, 226, 138, 0.2)";
+          const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+          g.addColorStop(0, "rgba(54, 226, 138, 0.38)");
+          g.addColorStop(1, "rgba(54, 226, 138, 0.0)");
+          return g;
+        },
         borderWidth: 3,
         pointBackgroundColor: isLightTheme ? "#ffffff" : "#0b0f16",
         pointBorderColor: isLightTheme ? "#059669" : "#36e28a",
         pointBorderWidth: 2.5,
-        pointRadius: 6,
+        pointRadius: validWeights.length === 1 ? 8 : 6,
         fill: true,
         spanGaps: true,
         tension: 0.3
@@ -585,6 +644,7 @@ function renderChart(viewMode = "thisYear") {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: { duration: 300 },
       events: [], // Handled via zoom-safe direct screen-space listeners
       plugins: {
         legend: { display: false },
@@ -594,9 +654,11 @@ function renderChart(viewMode = "thisYear") {
       },
       scales: {
         x: {
+          border: {
+            color: isLightTheme ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.06)"
+          },
           grid: {
-            color: isLightTheme ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.03)",
-            borderColor: isLightTheme ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.03)"
+            color: isLightTheme ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.03)"
           },
           ticks: {
             color: isLightTheme ? "#64748b" : "#97a3b6",
@@ -604,9 +666,11 @@ function renderChart(viewMode = "thisYear") {
           }
         },
         y: {
+          border: {
+            color: isLightTheme ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.06)"
+          },
           grid: {
-            color: isLightTheme ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.03)",
-            borderColor: isLightTheme ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.03)"
+            color: isLightTheme ? "rgba(15, 23, 42, 0.05)" : "rgba(255,255,255,0.03)"
           },
           ticks: { color: isLightTheme ? "#64748b" : "#97a3b6" },
           beginAtZero: false,
@@ -675,7 +739,7 @@ function inspectChartAtClientPos(clientX, clientY, radiusPx = 30) {
   progressChartCanvas.style.cursor = "pointer";
   if (hoveredDotIndex !== nearest) {
     hoveredDotIndex = nearest;
-    chartInstance.draw();
+    chartInstance.update("none");
   }
 
   const dateVal = currentFullDates[nearest] || currentLabels[nearest] || "";
@@ -746,6 +810,9 @@ function attachChartInteraction() {
   progressChartCanvas.addEventListener("touchend", () => {
     touchHideTimer = setTimeout(resetChartHoverState, 2500);
   });
+
+  window.addEventListener("scroll", resetChartHoverState, { passive: true });
+  window.addEventListener("resize", resetChartHoverState, { passive: true });
 }
 
 function initAnalysisPage() {
@@ -794,8 +861,13 @@ function initAnalysisPage() {
       }
 
       const targets = loadTargets();
-      if (!targets[exerciseName]) targets[exerciseName] = {};
-      targets[exerciseName][currentViewMode] = { weight: w, deadline: d };
+      const cleanTarget = (exerciseName || "").trim().toLowerCase();
+      if (!cleanTarget || FORBIDDEN_KEYS.has(cleanTarget) || FORBIDDEN_KEYS.has(exerciseName)) return;
+      const existingKey = Object.keys(targets).find(k => k.trim().toLowerCase() === cleanTarget) || exerciseName;
+      if (!targets[existingKey] || typeof targets[existingKey] !== "object") {
+        targets[existingKey] = {};
+      }
+      targets[existingKey][currentViewMode] = { weight: w, deadline: d };
       saveTargets(targets);
       triggerSync();
 
@@ -820,6 +892,8 @@ function initAnalysisPage() {
   if (calendarBtn && hiddenPicker) {
     calendarBtn.addEventListener("click", () => {
       if (targetDateInput.disabled) return;
+      const currentParsed = parseDeadline(targetDateInput.value);
+      if (currentParsed) hiddenPicker.value = currentParsed;
       if (typeof hiddenPicker.showPicker === "function") {
         try {
           hiddenPicker.showPicker();

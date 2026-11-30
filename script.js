@@ -256,9 +256,48 @@ function renderCalendar() {
  * Matches exercises strictly by name (case-insensitive & trimmed) across ANY day of the week,
  * so exercises appearing on multiple days (e.g. Lat Pulldown on Tuesday & Friday) seamlessly interconnect.
  */
-function getMostRecentPreviousLift(exerciseName, setNumber, beforeDateStr, sortedDatesDesc) {
+function buildHistoricalLookup(datesDesc) {
+  const index = [];
+  for (let i = 0; i < datesDesc.length; i++) {
+    const d = datesDesc[i];
+    const dayLog = historicalLog[d];
+    if (!dayLog || typeof dayLog !== "object") continue;
+    const byLower = new Map();
+    const keys = Object.keys(dayLog);
+    for (let j = 0; j < keys.length; j++) {
+      byLower.set(keys[j].trim().toLowerCase(), dayLog[keys[j]]);
+    }
+    index.push({ date: d, byLower });
+  }
+  return index;
+}
+
+function getMostRecentPreviousLift(exerciseName, setNumber, beforeDateStr, sortedDatesDesc, indexedLookup) {
   if (!historicalLog || !exerciseName) return null;
   const cleanTarget = exerciseName.trim().toLowerCase();
+
+  if (indexedLookup) {
+    for (let i = 0; i < indexedLookup.length; i++) {
+      const item = indexedLookup[i];
+      if (beforeDateStr && item.date >= beforeDateStr) continue;
+      const exLog = item.byLower.get(cleanTarget);
+      const entry = exLog ? exLog[setNumber] : null;
+      if (!entry) continue;
+      if (entry.weight !== "0" || entry.reps !== "0") {
+        const parts = item.date.split("-");
+        const dObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+        const dateLabel = dObj.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+        return {
+          weight: entry.weight,
+          reps: entry.reps,
+          dateStamp: item.date,
+          dateLabel: dateLabel
+        };
+      }
+    }
+    return null;
+  }
+
   const dates = sortedDatesDesc || Object.keys(historicalLog).sort().reverse();
 
   for (let i = 0; i < dates.length; i++) {
@@ -285,7 +324,6 @@ function getMostRecentPreviousLift(exerciseName, setNumber, beforeDateStr, sorte
         dateLabel: dateLabel
       };
     }
-    return null;
   }
   return null;
 }
@@ -325,6 +363,7 @@ function renderWorkoutDay() {
 
   const cardFragment = document.createDocumentFragment();
   const sortedDatesDesc = Object.keys(historicalLog).sort().reverse();
+  const indexedLookup = buildHistoricalLookup(sortedDatesDesc);
 
   dayExercises.forEach((exercise) => {
     const card = document.createElement("article");
@@ -349,7 +388,7 @@ function renderWorkoutDay() {
       // 1. Determine Previous Data by querying historicalLog for most recent past lift
       // If today is active, query strictly before today; if inspecting another day, show most recent lift up to today
       const cutoffDate = isTodaySelected ? todayStr : null;
-      const prevLift = getMostRecentPreviousLift(exercise.name, setNumber, cutoffDate, sortedDatesDesc);
+      const prevLift = getMostRecentPreviousLift(exercise.name, setNumber, cutoffDate, sortedDatesDesc, indexedLookup);
       if (prevLift) {
         previousText = `${prevLift.weight} kg × ${prevLift.reps} reps (${prevLift.dateLabel})`;
       }
@@ -629,14 +668,15 @@ function saveWorkout() {
     return;
   }
 
-  // Validate numeric bounds on all entered rows before saving
+  let hasEditableEntry = false;
   for (const row of setRows) {
     const wEl = row.querySelector(".js-weight-input");
     const rEl = row.querySelector(".js-reps-input");
-    if (!wEl || !rEl) continue;
+    if (!wEl || !rEl || (wEl.disabled && rEl.disabled)) continue;
     const wRaw = wEl.value.trim();
     const rRaw = rEl.value.trim();
     if (!wRaw && !rRaw) continue;
+    hasEditableEntry = true;
     if (wRaw !== "") {
       const wNum = parseFloat(wRaw);
       if (!Number.isFinite(wNum) || wNum < 0 || wNum > 5000) {
@@ -655,6 +695,12 @@ function saveWorkout() {
     }
   }
 
+  if (!hasEditableEntry) {
+    saveMessage.textContent = "Enter weight or reps for at least one editable set before saving.";
+    saveMessage.style.color = "var(--yellow)";
+    return;
+  }
+
   _isSavingWorkout = true;
   if (saveWorkoutBtn) saveWorkoutBtn.disabled = true;
 
@@ -664,17 +710,21 @@ function saveWorkout() {
     }
 
     const prsDetected = [];
+    let savedSetsCount = 0;
     const saveTime = Date.now();
     const todayStr = (typeof window.getLocalDateStr === "function")
       ? window.getLocalDateStr()
       : new Date().toISOString().split("T")[0];
     const sortedDatesDesc = Object.keys(historicalLog).sort().reverse();
+    const indexedLookup = buildHistoricalLookup(sortedDatesDesc);
 
     setRows.forEach((row) => {
       const weightInput = row.querySelector(".js-weight-input");
       const repsInput = row.querySelector(".js-reps-input");
 
       if (!weightInput || !repsInput) return;
+      // Preserve 10-minute lock on already-locked rows when saving later exercises
+      if (weightInput.disabled && repsInput.disabled) return;
 
       const exerciseName = weightInput.dataset.exercise;
       const setNumber = weightInput.dataset.set;
@@ -690,13 +740,14 @@ function saveWorkout() {
       const rpeValue = rpeSelect ? rpeSelect.value : '';
 
       if (!exerciseName || !setNumber || (!weight && !reps)) return;
+      savedSetsCount++;
 
       if (!workoutHistory[dayConfig.day][exerciseName]) {
         workoutHistory[dayConfig.day][exerciseName] = {};
       }
 
       let currentLog = workoutHistory[dayConfig.day][exerciseName][setNumber];
-      const prevLift = getMostRecentPreviousLift(exerciseName, setNumber, todayStr, sortedDatesDesc);
+      const prevLift = getMostRecentPreviousLift(exerciseName, setNumber, todayStr, sortedDatesDesc, indexedLookup);
       let prevW = prevLift ? prevLift.weight : (currentLog?.prevWeight || currentLog?.weight || null);
       let prevR = prevLift ? prevLift.reps : (currentLog?.prevReps || currentLog?.reps || null);
 
@@ -705,11 +756,15 @@ function saveWorkout() {
         prevR = currentLog.reps;
       }
 
+      const setSaveTime = (currentLog && currentLog.dateStamp === todayStr && currentLog.saveTimestamp)
+        ? currentLog.saveTimestamp
+        : saveTime;
+
       workoutHistory[dayConfig.day][exerciseName][setNumber] = {
         dateStamp: todayStr,
         weight: weight || "0",
         reps: reps || "0",
-        saveTimestamp: saveTime,
+        saveTimestamp: setSaveTime,
         prevWeight: prevW,
         prevReps: prevR,
         tag: setTag,
@@ -721,7 +776,7 @@ function saveWorkout() {
       historicalLog[todayStr][exerciseName][setNumber] = {
         weight: weight || "0",
         reps: reps || "0",
-        saveTimestamp: saveTime,
+        saveTimestamp: setSaveTime,
         tag: setTag,
         rpe: rpeValue
       };
@@ -740,12 +795,19 @@ function saveWorkout() {
       }
     });
 
+    if (savedSetsCount === 0) {
+      saveMessage.textContent = "Enter weight or reps for at least one editable set before saving.";
+      saveMessage.style.color = "var(--yellow)";
+      return;
+    }
+
     persistHistory();
     persistHistoricalLog();
     persistAttendanceHistory();
     saveMessage.textContent = `Workout saved! Entry can be edited for 10 mins. Afterwards, it will lock until your next ${dayConfig.day} session.`;
     saveMessage.style.color = "#36e28a";
     renderWorkoutDay();
+    renderAttendance();
 
     // Celebrate best PR
     if (prsDetected.length > 0 && typeof celebratePR === "function") {
@@ -1079,7 +1141,7 @@ if (openAddExerciseBtn && addExerciseModal) {
       syncLocalExercisesInputs();
 
       let copyCount = 0;
-      const existingNamesLower = localExercises.map(ex => ex.name.toLowerCase());
+      const existingNamesLower = new Set(localExercises.map(ex => ex.name.toLowerCase()));
 
       sourceExercises.forEach(ex => {
         // Apply muscle filter if specified
@@ -1087,8 +1149,10 @@ if (openAddExerciseBtn && addExerciseModal) {
           return;
         }
 
+        const lowerName = ex.name.toLowerCase();
         // Avoid adding duplicate exercises
-        if (!existingNamesLower.includes(ex.name.toLowerCase())) {
+        if (!existingNamesLower.has(lowerName)) {
+          existingNamesLower.add(lowerName);
           localExercises.push({
             name: ex.name,
             muscle: ex.muscle,
@@ -1203,11 +1267,16 @@ if (openAddExerciseBtn && addExerciseModal) {
           }
         }
 
-        // D. PR Records Migration
+        // D. PR Records Migration (both original-case and canonical lowercase keys)
         if (typeof loadPRRecords === 'function' && typeof savePRRecords === 'function') {
           const prs = loadPRRecords();
-          if (prs[A]) {
-            prs[B] = prs[A];
+          const aLower = A.toLowerCase();
+          const bLower = B.toLowerCase();
+          const prEntry = prs[aLower] || prs[A];
+          if (prEntry) {
+            prs[bLower] = prEntry;
+            prs[B] = prEntry;
+            delete prs[aLower];
             delete prs[A];
             savePRRecords(prs);
           }
@@ -1215,13 +1284,18 @@ if (openAddExerciseBtn && addExerciseModal) {
 
         // E. Notes Migration
         try {
-          const rawNotes = localStorage.getItem("deadryx-notes-v1");
+          const rawNotes = typeof window.safeStorageGet === "function"
+            ? window.safeStorageGet("deadryx-notes-v1")
+            : localStorage.getItem("deadryx-notes-v1");
           if (rawNotes) {
-            const notes = JSON.parse(rawNotes);
-            if (notes[A]) {
+            const notes = typeof window.sanitizeParsedJson === "function"
+              ? window.sanitizeParsedJson(JSON.parse(rawNotes))
+              : JSON.parse(rawNotes);
+            if (notes && notes[A]) {
               notes[B] = notes[A];
               delete notes[A];
-              localStorage.setItem("deadryx-notes-v1", JSON.stringify(notes));
+              if (typeof window.safeStorageSet === "function") window.safeStorageSet("deadryx-notes-v1", JSON.stringify(notes));
+              else localStorage.setItem("deadryx-notes-v1", JSON.stringify(notes));
             }
           }
         } catch (err) {
@@ -1230,13 +1304,18 @@ if (openAddExerciseBtn && addExerciseModal) {
 
         // F. Targets Migration
         try {
-          const rawTargets = localStorage.getItem("deadryx-targets-v1");
+          const rawTargets = typeof window.safeStorageGet === "function"
+            ? window.safeStorageGet("deadryx-targets-v1")
+            : localStorage.getItem("deadryx-targets-v1");
           if (rawTargets) {
-            const targets = JSON.parse(rawTargets);
-            if (targets[A]) {
+            const targets = typeof window.sanitizeParsedJson === "function"
+              ? window.sanitizeParsedJson(JSON.parse(rawTargets))
+              : JSON.parse(rawTargets);
+            if (targets && targets[A]) {
               targets[B] = targets[A];
               delete targets[A];
-              localStorage.setItem("deadryx-targets-v1", JSON.stringify(targets));
+              if (typeof window.safeStorageSet === "function") window.safeStorageSet("deadryx-targets-v1", JSON.stringify(targets));
+              else localStorage.setItem("deadryx-targets-v1", JSON.stringify(targets));
             }
           }
         } catch (err) {
@@ -1403,8 +1482,9 @@ function renderAttendance() {
 
   for (let i = 0; i < totalDays; i++) {
     const d = new Date(year, 0, 1 + i);
-    const locDate = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-    const dateStr = locDate.toISOString().split("T")[0];
+    const dateStr = (typeof window.getLocalDateStr === "function")
+      ? window.getLocalDateStr(d)
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
     const activity = attendanceHistory[dateStr] || 0;
     const cell = document.createElement("div");
@@ -1417,7 +1497,7 @@ function renderAttendance() {
       cell.classList.add("level-1");
     }
 
-    const formattedDate = locDate.toLocaleDateString("en-US", { month: "short", day: "2-digit" }).replace(" ", " - ");
+    const formattedDate = d.toLocaleDateString("en-US", { month: "short", day: "2-digit" }).replace(" ", " - ");
     cell.dataset.date = formattedDate;
     cell.dataset.activity = activity;
     gridFragment.appendChild(cell);
@@ -1640,6 +1720,101 @@ if (importBtn && importFile) {
 const importAIPlanBtn = document.getElementById("importAIPlanBtn");
 const importAIPlanFile = document.getElementById("importAIPlanFile");
 
+function applyBmiDataFromPlan(data, mergeMode) {
+  let updated = false;
+  const saveKey = typeof window.safeStorageSet === "function"
+    ? window.safeStorageSet
+    : ((k, v) => localStorage.setItem(k, v));
+
+  const fileProfile = parseJsonValue(data["deadryx-bmi-profile-v1"] || data.bmiProfile, null);
+  if (fileProfile && typeof fileProfile === "object") {
+    try {
+      const base = mergeMode ? (JSON.parse(localStorage.getItem("deadryx-bmi-profile-v1") || "{}") || {}) : {};
+      const profile = { ...base };
+      if (fileProfile.age) profile.age = parseInt(fileProfile.age, 10);
+      if (fileProfile.heightCm) {
+        profile.height = parseFloat(fileProfile.heightCm);
+        profile.heightUnit = "cm";
+      } else if (fileProfile.height) {
+        profile.height = parseFloat(fileProfile.height);
+        if (fileProfile.heightUnit) profile.heightUnit = fileProfile.heightUnit;
+      }
+      if (fileProfile.weightKg) {
+        profile.weight = parseFloat(fileProfile.weightKg);
+        profile.weightUnit = "kg";
+      } else if (fileProfile.weight) {
+        profile.weight = parseFloat(fileProfile.weight);
+        if (fileProfile.weightUnit) profile.weightUnit = fileProfile.weightUnit;
+      }
+      if (fileProfile.bodyFat !== undefined) profile.bodyFat = fileProfile.bodyFat;
+      if (fileProfile.muscleMass !== undefined) profile.muscleMass = fileProfile.muscleMass;
+      saveKey("deadryx-bmi-profile-v1", JSON.stringify(profile));
+
+      if (fileProfile.targetWeightKg) {
+        const tw = parseFloat(fileProfile.targetWeightKg);
+        if (Number.isFinite(tw) && tw > 0 && tw <= 500) {
+          const targetObj = {
+            weight: tw,
+            targetWeight: tw,
+            targetUnit: "kg",
+            deadlineDate: (typeof window.getLocalDateStr === "function")
+              ? window.getLocalDateStr(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000))
+              : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
+          };
+          saveKey("deadryx-bmi-target-v1", JSON.stringify(targetObj));
+        }
+      }
+
+      if (fileProfile.weightKg && fileProfile.heightCm && !data["deadryx-bmi-history-v1"] && !data.bmiHistory) {
+        const heightM = parseFloat(fileProfile.heightCm) / 100;
+        const weightKg = parseFloat(fileProfile.weightKg);
+        if (Number.isFinite(heightM) && heightM > 0 && Number.isFinite(weightKg) && weightKg > 0) {
+          const bmi = weightKg / (heightM * heightM);
+          const existingHist = mergeMode ? (JSON.parse(localStorage.getItem("deadryx-bmi-history-v1") || "[]") || []) : [];
+          const todayStr = (typeof window.getLocalDateStr === "function")
+            ? window.getLocalDateStr()
+            : new Date().toISOString().split("T")[0];
+          if (!existingHist.some(h => h && h.date === todayStr)) {
+            existingHist.push({
+              date: todayStr,
+              weightKg: weightKg,
+              heightM: heightM,
+              bmi: parseFloat(bmi.toFixed(1))
+            });
+            saveKey("deadryx-bmi-history-v1", JSON.stringify(existingHist));
+          }
+        }
+      }
+      updated = true;
+    } catch (err) {
+      console.warn("BMI profile import note:", err);
+    }
+  }
+
+  const fileBmiTarget = parseJsonValue(data["deadryx-bmi-target-v1"] || data.bmiTarget, null);
+  if (fileBmiTarget && typeof fileBmiTarget === "object") {
+    saveKey("deadryx-bmi-target-v1", JSON.stringify(fileBmiTarget));
+    updated = true;
+  }
+
+  const fileBmiHistory = parseJsonValue(data["deadryx-bmi-history-v1"] || data.bmiHistory, null);
+  if (Array.isArray(fileBmiHistory)) {
+    if (mergeMode) {
+      let existing = [];
+      try { existing = JSON.parse(localStorage.getItem("deadryx-bmi-history-v1") || "[]") || []; } catch {}
+      const byDate = new Map();
+      existing.forEach(item => { if (item && item.date) byDate.set(item.date, item); });
+      fileBmiHistory.forEach(item => { if (item && item.date) byDate.set(item.date, item); });
+      saveKey("deadryx-bmi-history-v1", JSON.stringify(Array.from(byDate.values())));
+    } else {
+      saveKey("deadryx-bmi-history-v1", JSON.stringify(fileBmiHistory));
+    }
+    updated = true;
+  }
+
+  return updated;
+}
+
 function mergeAIWorkoutPlan(data) {
   if (!data || typeof data !== "object") {
     throw new Error("Invalid file format. Expected a JSON object.");
@@ -1647,12 +1822,12 @@ function mergeAIWorkoutPlan(data) {
 
   const result = { splitUpdated: 0, exercisesAdded: 0, bmiUpdated: false };
 
-  // 1. Merge Split Configuration (if provided)
+  // 1. Merge/Update Split Configuration (if provided)
   if (Array.isArray(data.split) && data.split.length > 0) {
     const dayMap = {};
     data.split.forEach(s => {
       if (s && s.day && Array.isArray(s.muscles)) {
-        dayMap[s.day.trim().toLowerCase()] = s.muscles.map(m => m.trim());
+        dayMap[s.day.trim().toLowerCase()] = s.muscles.map(m => String(m).trim()).filter(Boolean);
       }
     });
 
@@ -1660,28 +1835,19 @@ function mergeAIWorkoutPlan(data) {
       const dayKey = planDay.day.trim().toLowerCase();
       if (dayMap[dayKey]) {
         const newMuscles = dayMap[dayKey];
-        if (planDay.muscles.length === 1 && planDay.muscles[0] === "Rest") {
-          planDay.muscles = [...newMuscles];
-          result.splitUpdated++;
-        } else {
-          const merged = new Set([...planDay.muscles, ...newMuscles]);
-          if (merged.size > 1 && merged.has("Rest")) {
-            merged.delete("Rest");
-          }
-          planDay.muscles = Array.from(merged);
-          result.splitUpdated++;
-        }
+        planDay.muscles = newMuscles.length > 0 ? [...newMuscles] : ["Rest"];
+        result.splitUpdated++;
         delete dayMap[dayKey];
       }
     });
 
-    // Add any days from imported split not currently in workoutPlan (e.g. Saturday/Sunday)
+    // Add any days from imported split not currently in workoutPlan
     for (const dKey in dayMap) {
       const matchSplit = data.split.find(s => s && s.day && s.day.trim().toLowerCase() === dKey);
       if (matchSplit) {
         workoutPlan.push({
           day: matchSplit.day.trim(),
-          muscles: Array.isArray(matchSplit.muscles) ? matchSplit.muscles.map(m => m.trim()) : []
+          muscles: Array.isArray(matchSplit.muscles) ? matchSplit.muscles.map(m => String(m).trim()).filter(Boolean) : []
         });
         result.splitUpdated++;
       }
@@ -1738,69 +1904,17 @@ function mergeAIWorkoutPlan(data) {
     persistExerciseOrder();
   }
 
-  // 3. Merge Body Metrics / BMI Profile (optional)
-  if (data.bmiProfile && typeof data.bmiProfile === "object") {
-    const p = data.bmiProfile;
-    try {
-      const existingProfile = JSON.parse(localStorage.getItem("deadryx-bmi-profile-v1")) || {};
-      if (p.age) existingProfile.age = parseInt(p.age, 10);
-      if (p.heightCm) {
-        existingProfile.height = parseFloat(p.heightCm);
-        existingProfile.heightUnit = "cm";
-      }
-      if (p.weightKg) {
-        existingProfile.weight = parseFloat(p.weightKg);
-        existingProfile.weightUnit = "kg";
-      }
-      localStorage.setItem("deadryx-bmi-profile-v1", JSON.stringify(existingProfile));
-
-      if (p.targetWeightKg) {
-        const tw = parseFloat(p.targetWeightKg);
-        if (Number.isFinite(tw) && tw > 0 && tw <= 500) {
-          const targetObj = {
-            weight: tw,
-            targetWeight: tw,
-            targetUnit: "kg",
-            deadlineDate: (typeof window.getLocalDateStr === "function")
-              ? window.getLocalDateStr(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000))
-              : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-          };
-          localStorage.setItem("deadryx-bmi-target-v1", JSON.stringify(targetObj));
-        }
-      }
-
-      if (p.weightKg && p.heightCm) {
-        const heightM = parseFloat(p.heightCm) / 100;
-        const weightKg = parseFloat(p.weightKg);
-        if (Number.isFinite(heightM) && heightM > 0 && Number.isFinite(weightKg) && weightKg > 0) {
-          const bmi = weightKg / (heightM * heightM);
-          const bmiHistory = JSON.parse(localStorage.getItem("deadryx-bmi-history-v1")) || [];
-          const todayStr = (typeof window.getLocalDateStr === "function")
-            ? window.getLocalDateStr()
-            : new Date().toISOString().split("T")[0];
-          if (!bmiHistory.some(h => h.date === todayStr)) {
-            bmiHistory.push({
-              date: todayStr,
-              weightKg: weightKg,
-              heightM: heightM,
-              bmi: parseFloat(bmi.toFixed(1))
-            });
-            localStorage.setItem("deadryx-bmi-history-v1", JSON.stringify(bmiHistory));
-          }
-        }
-      }
-      result.bmiUpdated = true;
-    } catch (err) {
-      console.warn("BMI merge note:", err);
-    }
+  // 3. Merge Body Metrics / BMI Profile, Target & History (optional)
+  if (applyBmiDataFromPlan(data, true)) {
+    result.bmiUpdated = true;
   }
 
-  // 3b. Merge Workout History & Logs if present
+  // 3b. Merge Workout History, Logs, Targets & Notes if present
   const fileHist = data["deadryx-historical-log-v1"] || data.historicalLog;
   if (fileHist) {
     const parsedHist = parseJsonValue(fileHist, {});
     historicalLog = { ...historicalLog, ...parsedHist };
-    localStorage.setItem(HISTORICAL_KEY, JSON.stringify(historicalLog));
+    persistHistoricalLog();
   }
 
   const fileWork = data["deadryx-workout-history-v1"] || data.workoutHistory;
@@ -1810,14 +1924,14 @@ function mergeAIWorkoutPlan(data) {
       if (!workoutHistory[day]) workoutHistory[day] = {};
       workoutHistory[day] = { ...workoutHistory[day], ...parsedWork[day] };
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(workoutHistory));
+    persistHistory();
   }
 
   const fileAtt = data["deadryx-attendance-v1"] || data.attendance;
   if (fileAtt) {
     const parsedAtt = parseJsonValue(fileAtt, {});
     attendanceHistory = { ...attendanceHistory, ...parsedAtt };
-    localStorage.setItem(ATTENDANCE_KEY, JSON.stringify(attendanceHistory));
+    persistAttendanceHistory();
   }
 
   const filePRs = data["deadryx-pr-records-v1"] || data.prRecords;
@@ -1829,6 +1943,31 @@ function mergeAIWorkoutPlan(data) {
     } catch (e) {}
   }
 
+  const fileTargets = data["deadryx-targets-v1"] || data.targets;
+  if (fileTargets) {
+    try {
+      const existingTargets = JSON.parse(localStorage.getItem("deadryx-targets-v1") || "{}") || {};
+      const parsedTargets = parseJsonValue(fileTargets, {});
+      localStorage.setItem("deadryx-targets-v1", JSON.stringify({ ...existingTargets, ...parsedTargets }));
+    } catch {}
+  }
+
+  const fileNotes = data["deadryx-notes-v1"] || data.notes;
+  if (fileNotes) {
+    try {
+      const existingNotes = JSON.parse(localStorage.getItem("deadryx-notes-v1") || "{}") || {};
+      const parsedNotes = parseJsonValue(fileNotes, {});
+      localStorage.setItem("deadryx-notes-v1", JSON.stringify({ ...existingNotes, ...parsedNotes }));
+    } catch {}
+  }
+
+  const fileOrder = data["deadryx-exercise-order-v1"] || data.exerciseOrder;
+  if (fileOrder) {
+    const parsedOrder = parseJsonValue(fileOrder, {});
+    exerciseOrder = { ...exerciseOrder, ...parsedOrder };
+    persistExerciseOrder();
+  }
+
   // 4. Update sync state and push to Drive
   triggerSync();
 
@@ -1836,7 +1975,9 @@ function mergeAIWorkoutPlan(data) {
   if (typeof renderCalendar === "function") renderCalendar();
   if (typeof renderSidebarSplit === "function") renderSidebarSplit();
   if (typeof renderWorkoutDay === "function") renderWorkoutDay();
+  if (typeof renderAttendance === "function") renderAttendance();
   if (typeof renderBMIPanel === "function") renderBMIPanel();
+  if (typeof renderStats === "function") renderStats(true);
 
   return result;
 }
@@ -2205,56 +2346,7 @@ function resetAndApplyAIWorkoutPlan(data) {
   }
 
   // 4. Set BMI metrics if provided
-  if (data.bmiProfile && typeof data.bmiProfile === "object") {
-    const p = data.bmiProfile;
-    try {
-      const profile = {};
-      if (p.age) profile.age = parseInt(p.age, 10);
-      if (p.heightCm) {
-        profile.height = parseFloat(p.heightCm);
-        profile.heightUnit = "cm";
-      }
-      if (p.weightKg) {
-        profile.weight = parseFloat(p.weightKg);
-        profile.weightUnit = "kg";
-      }
-      localStorage.setItem("deadryx-bmi-profile-v1", JSON.stringify(profile));
-
-      if (p.targetWeightKg) {
-        const tw = parseFloat(p.targetWeightKg);
-        if (Number.isFinite(tw) && tw > 0 && tw <= 500) {
-          const targetObj = {
-            weight: tw,
-            targetWeight: tw,
-            targetUnit: "kg",
-            deadlineDate: (typeof window.getLocalDateStr === "function")
-              ? window.getLocalDateStr(new Date(Date.now() + 90 * 24 * 60 * 60 * 1000))
-              : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-          };
-          localStorage.setItem("deadryx-bmi-target-v1", JSON.stringify(targetObj));
-        }
-      }
-
-      if (p.weightKg && p.heightCm) {
-        const heightM = parseFloat(p.heightCm) / 100;
-        const weightKg = parseFloat(p.weightKg);
-        if (Number.isFinite(heightM) && heightM > 0 && Number.isFinite(weightKg) && weightKg > 0) {
-          const bmi = weightKg / (heightM * heightM);
-          const history = [{
-            date: (typeof window.getLocalDateStr === "function")
-              ? window.getLocalDateStr()
-              : new Date().toISOString().split("T")[0],
-            weightKg: weightKg,
-            heightM: heightM,
-            bmi: parseFloat(bmi.toFixed(1))
-          }];
-          localStorage.setItem("deadryx-bmi-history-v1", JSON.stringify(history));
-        }
-      }
-    } catch (e) {
-      console.warn("BMI profile reset note:", e);
-    }
-  }
+  applyBmiDataFromPlan(data, false);
 
   // 5. Sync to Drive
   try {
@@ -2269,6 +2361,7 @@ function resetAndApplyAIWorkoutPlan(data) {
   if (typeof renderWorkoutDay === "function") renderWorkoutDay();
   if (typeof renderAttendance === "function") renderAttendance();
   if (typeof renderBMIPanel === "function") renderBMIPanel();
+  if (typeof renderStats === "function") renderStats(true);
 }
 
 // Execute Import (Merge vs Reset)

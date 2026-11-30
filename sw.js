@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deadryx-cache-v17';
+const CACHE_NAME = 'deadryx-cache-v18';
 
 // Core local files cached synchronously during service worker install
 const ASSETS_TO_CACHE = [
@@ -85,6 +85,7 @@ function isCacheableGetRequest(request, response) {
 // Network-first strategy for dynamic updates, falling back cleanly when offline
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
+  if (!event.request.url.startsWith('http')) return;
 
   event.respondWith(
     fetch(event.request)
@@ -101,9 +102,9 @@ self.addEventListener('fetch', event => {
         return caches.match(event.request, { ignoreSearch: true }).then(cached => {
           if (cached) return cached;
           if (event.request.mode === 'navigate') {
-            return caches.match('./index.html');
+            return caches.match('./index.html').then(fallback => fallback || Response.error());
           }
-          return undefined;
+          return Response.error();
         });
       })
   );

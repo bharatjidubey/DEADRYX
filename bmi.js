@@ -5,26 +5,63 @@ const BMI_TARGET_KEY = "deadryx-bmi-target-v1";
 
 
 // ============ STORAGE ============
+function loadBMIProfile() {
+  try {
+    const raw = (typeof window.safeStorageGet === "function")
+      ? window.safeStorageGet(BMI_PROFILE_KEY)
+      : localStorage.getItem(BMI_PROFILE_KEY);
+    const p = JSON.parse(raw) || {};
+    if (!p || typeof p !== "object") return {};
+    const normalized = { ...p };
+    if ((normalized.weight === undefined || normalized.weight === "") && Number.isFinite(parseFloat(normalized.weightKg))) {
+      normalized.weight = parseFloat(normalized.weightKg);
+      normalized.weightUnit = "kg";
+    }
+    if ((normalized.height === undefined || normalized.height === "") && Number.isFinite(parseFloat(normalized.heightCm))) {
+      normalized.height = parseFloat(normalized.heightCm);
+      normalized.heightUnit = "cm";
+    }
+    return normalized;
+  } catch { return {}; }
+}
 function loadBMIHistory() {
   try {
     const raw = (typeof window.safeStorageGet === "function")
       ? window.safeStorageGet(BMI_HISTORY_KEY)
       : localStorage.getItem(BMI_HISTORY_KEY);
-    return JSON.parse(raw) || [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    const profile = loadBMIProfile();
+    const fallbackHeightM = toMeters(profile.height, profile.heightUnit || "cm", profile.heightInches);
+    return arr
+      .map(item => {
+        if (!item || typeof item !== "object") return null;
+        const w = parseFloat(item.weightKg ?? item.weight);
+        const rawBmi = parseFloat(item.bmi);
+        let hM = parseFloat(item.heightM);
+        if (!Number.isFinite(hM) || hM <= 0) {
+          hM = fallbackHeightM > 0
+            ? fallbackHeightM
+            : (Number.isFinite(w) && w > 0 && Number.isFinite(rawBmi) && rawBmi > 0 ? Math.sqrt(w / rawBmi) : 0);
+        }
+        const bmi = Number.isFinite(rawBmi) && rawBmi > 0 ? rawBmi : (hM > 0 ? +(w / (hM * hM)).toFixed(2) : 0);
+        if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(bmi) || bmi <= 0) return null;
+        return {
+          ...item,
+          date: String(item.date || ""),
+          weightKg: +w.toFixed(2),
+          heightM: +hM.toFixed(4),
+          bmi: +bmi.toFixed(2)
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.date.localeCompare(b.date));
   } catch { return []; }
 }
 function saveBMIHistory(arr) {
   const val = JSON.stringify(arr);
   if (typeof window.safeStorageSet === "function") window.safeStorageSet(BMI_HISTORY_KEY, val);
   else localStorage.setItem(BMI_HISTORY_KEY, val);
-}
-function loadBMIProfile() {
-  try {
-    const raw = (typeof window.safeStorageGet === "function")
-      ? window.safeStorageGet(BMI_PROFILE_KEY)
-      : localStorage.getItem(BMI_PROFILE_KEY);
-    return JSON.parse(raw) || {};
-  } catch { return {}; }
 }
 function saveBMIProfile(p) {
   const val = JSON.stringify(p);
@@ -165,6 +202,7 @@ function renderBMIPanel() {
   const dashArray = 2 * Math.PI * 50; // 314.16
   const dashOffset = dashArray - (dashArray * percent) / 100;
   const color = info ? info.category.color : "var(--muted)";
+  const badgeBg = info ? `${info.category.color}18` : "rgba(134, 148, 169, 0.12)";
   const label = info ? info.category.label : "Healthy";
 
   // Weight, body fat, and muscle mass defaults or stored values
@@ -172,11 +210,12 @@ function renderBMIPanel() {
   const weightStr = latest ? `${(latest.weightKg * (unitLabel === "lbs" ? 2.20462 : 1)).toFixed(1)} ${unitLabel}` : "--";
   const bodyFatStr = profile.bodyFat ? `${safeBMIEscape(profile.bodyFat)}%` : "--";
   const muscleMassStr = profile.muscleMass ? `${safeBMIEscape(profile.muscleMass)} kg` : "--";
+  const resolvedTargetWeight = target?.weight ?? target?.targetWeight ?? profile.targetWeightKg ?? "";
 
   panel.innerHTML = `
     <div class="body-overview-header">
       <p class="panel-kicker">Body Overview</p>
-      <div class="overview-dropdown-chip">Overview ▾</div>
+      <div class="overview-dropdown-chip" id="bmiOverviewChip" role="button" tabindex="0">Overview ▾</div>
     </div>
 
     <!-- Circular SVG Progress Gauge -->
@@ -190,7 +229,7 @@ function renderBMIPanel() {
         <div class="gauge-center-text">
           <span class="bmi-large-value" style="color: ${color};">${latest ? latest.bmi.toFixed(1) : "--"}</span>
           <span class="bmi-label-sub">BMI</span>
-          <span class="bmi-status-badge" style="color: ${color}; background: ${color}12;">${latest ? label : "Enter Stats"}</span>
+          <span class="bmi-status-badge" style="color: ${color}; background: ${badgeBg};">${latest ? label : "Enter Stats"}</span>
         </div>
       </div>
     </div>
@@ -267,7 +306,7 @@ function renderBMIPanel() {
           <div class="bmi-row">
             <label for="bmiTargetWeight">Target (kg)</label>
             <input type="number" id="bmiTargetWeight" min="20" max="500" step="0.1" placeholder="Target"
-              value="${safeBMIEscape(target?.weight ?? target?.targetWeight ?? '')}" class="bmi-input">
+              value="${safeBMIEscape(resolvedTargetWeight)}" class="bmi-input">
           </div>
         </div>
 
@@ -294,7 +333,11 @@ function renderBMIPanel() {
     ${history.length > 1 ? `
       <div class="bmi-graph-wrap" style="margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 1rem;">
         <p class="panel-kicker" style="margin:0 0 0.4rem;">Trend History</p>
-        <canvas id="bmiMiniChart" width="280" height="90"></canvas>
+        <canvas id="bmiMiniChart" width="560" height="120"></canvas>
+        <div class="bmi-graph-legend">
+          <span><i style="background:#4da3ff;"></i> Weight (kg)</span>
+          <span><i style="background:#36e28a;"></i> BMI</span>
+        </div>
       </div>
     ` : ''}
   `;
@@ -306,7 +349,8 @@ function renderBMIPanel() {
 function renderBMIResult(latest, age, target) {
   const info = getSuggestions(latest.bmi, age, latest.heightM, latest.weightKg);
   let targetHTML = "";
-  const targetKg = target && (target.weight ?? target.targetWeight);
+  const profile = loadBMIProfile();
+  const targetKg = target && (target.weight ?? target.targetWeight) || profile.targetWeightKg;
   if (targetKg && Number.isFinite(parseFloat(targetKg))) {
     const tVal = parseFloat(targetKg);
     const diff = +(latest.weightKg - tVal).toFixed(1);
@@ -335,7 +379,8 @@ function renderBMIResult(latest, age, target) {
 
 // ============ NUTRITION CALCULATOR ============
 function renderNutritionBlock(weightKg) {
-  const w = weightKg;
+  const w = parseFloat(weightKg);
+  if (!Number.isFinite(w) || w <= 0) return "";
   const maintenance = Math.round(w * 33);
   const bulk = maintenance + 400;
   const cut = maintenance - 500;
@@ -460,8 +505,12 @@ function drawBMIChart(history) {
   const canvas = document.getElementById("bmiMiniChart");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const W = Math.max(260, Math.round(canvas.clientWidth || 560));
+  const H = Math.max(100, Math.round(canvas.clientHeight || 116));
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const pad = { t: 12, r: 12, b: 20, l: 12 };
   const plotW = W - pad.l - pad.r;
@@ -504,6 +553,7 @@ function drawBMIChart(history) {
 
   let activeHoveredIdx = null;
   let cachedPadding = null;
+  let touchHideTimer = null;
 
   function getContentBox() {
     const rect = canvas.getBoundingClientRect();
@@ -537,11 +587,11 @@ function drawBMIChart(history) {
     tooltipEl.innerHTML = `
       <div class="tt-grid">
         <div class="tt-label">Date</div>
-        <div class="tt-value">${formattedDate}</div>
+        <div class="tt-value">${safeBMIEscape(formattedDate)}</div>
         <div class="tt-label">Weight</div>
-        <div class="tt-value accent">${dot.weightKg} kg</div>
+        <div class="tt-value accent">${safeBMIEscape(dot.weightKg)} kg</div>
         <div class="tt-label">BMI</div>
-        <div class="tt-value">${dot.bmi}</div>
+        <div class="tt-value">${safeBMIEscape(dot.bmi)}</div>
       </div>
     `;
 
@@ -734,6 +784,10 @@ function drawBMIChart(history) {
   };
 
   const handleTouch = (touch) => {
+    if (touchHideTimer) {
+      clearTimeout(touchHideTimer);
+      touchHideTimer = null;
+    }
     const match = getNearestDotMatch(touch.clientX, touch.clientY, 36);
     if (match) setHoverState(match);
   };
@@ -751,10 +805,16 @@ function drawBMIChart(history) {
   };
 
   canvas.ontouchend = () => {
-    setTimeout(() => {
-      render(null);
-      hideTooltip();
+    if (touchHideTimer) clearTimeout(touchHideTimer);
+    touchHideTimer = setTimeout(() => {
+      touchHideTimer = null;
+      setHoverState(null);
     }, 2500);
+  };
+
+  canvas._bmiRedraw = () => {
+    cachedPadding = null;
+    render(activeHoveredIdx);
   };
 }
 
@@ -765,6 +825,7 @@ function attachBMIHandlers() {
   const calcBtn = document.getElementById("bmiCalcBtn");
   const clearBtn = document.getElementById("bmiClearBtn");
   const updateBtn = document.getElementById("updateMetricsBtn");
+  const overviewChip = document.getElementById("bmiOverviewChip");
   const collapsible = document.getElementById("bmiInputsCollapsible");
 
   if (heightUnit && heightIn) {
@@ -773,10 +834,24 @@ function attachBMIHandlers() {
     });
   }
 
-  if (updateBtn && collapsible) {
-    updateBtn.addEventListener("click", () => {
-      collapsible.classList.toggle("expanded");
+  const toggleInputs = () => {
+    if (!collapsible) return;
+    collapsible.classList.toggle("expanded");
+    if (updateBtn) {
       updateBtn.textContent = collapsible.classList.contains("expanded") ? "Cancel Update" : "Update Metrics";
+    }
+  };
+
+  if (updateBtn && collapsible) {
+    updateBtn.addEventListener("click", toggleInputs);
+  }
+  if (overviewChip && collapsible) {
+    overviewChip.addEventListener("click", toggleInputs);
+    overviewChip.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleInputs();
+      }
     });
   }
 
@@ -871,6 +946,7 @@ function attachBMIHandlers() {
       const existing = history.findIndex(h => h.date === today);
       if (existing >= 0) history[existing] = entry;
       else history.push(entry);
+      history.sort((a, b) => a.date.localeCompare(b.date));
 
       saveBMIHistory(history);
       triggerSync();
@@ -939,7 +1015,28 @@ function attachBMIHandlers() {
 }
 
 // Initialize
-document.addEventListener("DOMContentLoaded", renderBMIPanel);
+document.addEventListener("DOMContentLoaded", () => {
+  renderBMIPanel();
+  document.querySelectorAll(".theme-toggle-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      setTimeout(() => {
+        const c = document.getElementById("bmiMiniChart");
+        if (c && typeof c._bmiRedraw === "function") c._bmiRedraw();
+      }, 0);
+    });
+  });
+});
+
+let _bmiResizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(_bmiResizeTimer);
+  _bmiResizeTimer = setTimeout(() => {
+    const history = loadBMIHistory();
+    if (history.length > 1 && document.getElementById("bmiMiniChart")) {
+      drawBMIChart(history);
+    }
+  }, 150);
+}, { passive: true });
 
 window.addEventListener("storage", (e) => {
   if (e.key === BMI_HISTORY_KEY || e.key === BMI_PROFILE_KEY || e.key === BMI_TARGET_KEY) {

@@ -25,13 +25,13 @@ function sanitizeGoogleImageUrl(url) {
   }
 }
 
-/** HTML-encode a string to prevent XSS when used in innerHTML */
-function escapeHtml(str) {
-  if (!str || typeof str !== 'string') return '';
-  if (typeof window !== 'undefined' && typeof window.escapeHtml === 'function' && window.escapeHtml !== escapeHtml) {
-    return window.escapeHtml(str);
+/** HTML-encode a value safely without overwriting shared.js's global window.escapeHtml */
+function gdriveEscapeHtml(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof window !== 'undefined' && typeof window.escapeHtml === 'function') {
+    return window.escapeHtml(val);
   }
-  return str
+  return String(val)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -301,7 +301,7 @@ async function fetchUserInfo() {
       if (profileDiv) {
         profileDiv.style.display = "flex";
         const profileName = document.getElementById("gdriveProfileName");
-        if (profileName) profileName.textContent = escapeHtml(data.name) || "User";
+        if (profileName) profileName.textContent = data.name || "User";
         const profilePic = document.getElementById("gdriveProfilePic");
         if (profilePic && data.picture) {
           const safePicUrl = sanitizeGoogleImageUrl(data.picture);
@@ -336,14 +336,12 @@ function updateSidebarProfileUI(data) {
     // User Signed In
     nameEl.textContent = data.name || "User";
     roleEl.textContent = data.email || "Google Synced";
-    
-    const safeName = escapeHtml(data.name || 'User');
+
     const firstInitial = (data.name || 'U').charAt(0).toUpperCase();
 
     if (data.picture) {
       const safePicUrl = sanitizeGoogleImageUrl(data.picture);
       if (safePicUrl) {
-        const safeInitial = escapeHtml(firstInitial);
         const renderAvatarNode = (targetEl) => {
           targetEl.innerHTML = '';
           const img = document.createElement('img');
@@ -354,7 +352,7 @@ function updateSidebarProfileUI(data) {
 
           const fallbackDiv = document.createElement('div');
           fallbackDiv.style.cssText = 'display: none; width: 100%; height: 100%; border-radius: 50%; background: linear-gradient(135deg, var(--green), #93c5fd); color: #0c1425; place-items: center; font-weight: 700; font-size: 1.1rem;';
-          fallbackDiv.textContent = safeInitial;
+          fallbackDiv.textContent = firstInitial;
 
           img.addEventListener('error', () => {
             img.style.display = 'none';
@@ -511,25 +509,16 @@ function getDriveStructuredData() {
 
 // Transform Drive format -> app state
 function processDriveDataAndSaveLocal(driveData) {
-  if (!driveData || !driveData.workoutData) return;
+  if (!driveData || typeof driveData !== 'object') return;
 
-  const localHistoricalLog = JSON.parse(localStorage.getItem("deadryx-historical-log-v1")) || {};
+  const sanitize = (typeof window !== 'undefined' && typeof window.sanitizeParsedJson === 'function')
+    ? window.sanitizeParsedJson
+    : (v => v);
+  const saveKey = (typeof window !== 'undefined' && typeof window.safeStorageSet === 'function')
+    ? window.safeStorageSet
+    : ((k, v) => localStorage.setItem(k, v));
 
-  // Merge Drive data into local
-  const wData = driveData.workoutData;
-  for (const muscle in wData) {
-    for (const exName in wData[muscle]) {
-      for (const date in wData[muscle][exName]) {
-        if (!localHistoricalLog[date]) localHistoricalLog[date] = {};
-        // Last write wins per exercise-date
-        localHistoricalLog[date][exName] = wData[muscle][exName][date];
-      }
-    }
-  }
-
-  localStorage.setItem("deadryx-historical-log-v1", JSON.stringify(localHistoricalLog));
-
-  // Restore allowlisted app state keys only
+  // Restore allowlisted app state keys first
   const allowedKeys = new Set(
     (typeof window !== 'undefined' && Array.isArray(window.BACKUP_KEYS))
       ? window.BACKUP_KEYS
@@ -548,9 +537,35 @@ function processDriveDataAndSaveLocal(driveData) {
       if (!allowedKeys.has(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
       const val = driveData._appState[k];
       if (typeof val === 'string') {
-        localStorage.setItem(k, val);
+        saveKey(k, val);
       }
     }
+  }
+
+  // Merge structured workoutData into localHistoricalLog without losing entries
+  if (driveData.workoutData && typeof driveData.workoutData === 'object') {
+    let localHistoricalLog = {};
+    try {
+      localHistoricalLog = sanitize(JSON.parse(localStorage.getItem("deadryx-historical-log-v1") || "{}")) || {};
+    } catch {
+      localHistoricalLog = {};
+    }
+
+    const wData = sanitize(driveData.workoutData);
+    for (const muscle of Object.keys(wData)) {
+      if (!wData[muscle] || typeof wData[muscle] !== 'object') continue;
+      for (const exName of Object.keys(wData[muscle])) {
+        if (!wData[muscle][exName] || typeof wData[muscle][exName] !== 'object') continue;
+        for (const date of Object.keys(wData[muscle][exName])) {
+          if (!localHistoricalLog[date] || typeof localHistoricalLog[date] !== 'object') {
+            localHistoricalLog[date] = {};
+          }
+          localHistoricalLog[date][exName] = wData[muscle][exName][date];
+        }
+      }
+    }
+
+    saveKey("deadryx-historical-log-v1", JSON.stringify(localHistoricalLog));
   }
 }
 
@@ -655,9 +670,8 @@ function saveMediaSyncMap(map) {
  * Upload all un-synced local memories to Google Drive.
  */
 async function uploadMemoriesToDrive() {
-  if (typeof gapi === 'undefined' || !gapi.client || typeof gapi.client.getToken !== 'function') return;
-  const token = gapi.client.getToken();
-  if (!token || !token.access_token) return;
+  const token = getValidGapiToken();
+  if (!token) return;
   if (!window.MemoriesDB) {
     console.warn("MemoriesDB not available yet. Skipping media upload.");
     return;

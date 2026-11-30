@@ -5,12 +5,18 @@
 const DeadryxTimer = (() => {
   let timerInterval = null;
   let totalSeconds = 90;
-  let remainingSeconds = 0;
+  let remainingSeconds = 90;
+  let endTimestamp = null;
+  let lastChimedSecond = -1;
   let isRunning = false;
   let isPaused = false;
   let audioCtx = null;
   let timerEl = null;
   let lastPlayBtnRunning = null;
+  let lastRenderedTime = '';
+  let lastRenderedCollapsed = '';
+  let lastRenderedStatus = '';
+  let lastRenderedOffset = '';
 
   const PRESETS = [30, 60, 90, 120, 180];
   const TIMER_PREFS_KEY = 'deadryx-timer-prefs-v1';
@@ -95,32 +101,45 @@ const DeadryxTimer = (() => {
   }
 
   function getProgressPercent() {
+    if (!isRunning && !isPaused) return 0;
     if (totalSeconds <= 0) return 0;
-    return ((totalSeconds - remainingSeconds) / totalSeconds) * 100;
+    return Math.min(100, Math.max(0, ((totalSeconds - remainingSeconds) / totalSeconds) * 100));
   }
 
   function updateDisplay() {
     if (!timerEl) return;
     const timeDisplay = timerEl.querySelector('.timer-time');
+    const collapsedTimeDisplay = timerEl.querySelector('.timer-collapsed-time');
     const progressRing = timerEl.querySelector('.timer-progress-ring-fill');
     const statusText = timerEl.querySelector('.timer-status');
 
-    if (timeDisplay) timeDisplay.textContent = formatTime(remainingSeconds);
-    
-    if (progressRing) {
-      const circumference = 2 * Math.PI * 36; // r=36
-      const offset = circumference - (getProgressPercent() / 100) * circumference;
-      progressRing.style.strokeDashoffset = offset;
+    const shownSeconds = (isRunning || isPaused) ? remainingSeconds : totalSeconds;
+    const formatted = formatTime(shownSeconds);
+
+    if (timeDisplay && lastRenderedTime !== formatted) {
+      lastRenderedTime = formatted;
+      timeDisplay.textContent = formatted;
+    }
+    if (collapsedTimeDisplay && lastRenderedCollapsed !== formatted) {
+      lastRenderedCollapsed = formatted;
+      collapsedTimeDisplay.textContent = formatted;
     }
 
-    if (statusText) {
-      if (!isRunning && !isPaused && remainingSeconds === 0) {
-        statusText.textContent = 'Ready';
-      } else if (isPaused) {
-        statusText.textContent = 'Paused';
-      } else if (isRunning) {
-        statusText.textContent = 'Resting...';
+    if (progressRing) {
+      const circumference = 2 * Math.PI * 36; // r=36
+      const offset = (circumference - (getProgressPercent() / 100) * circumference).toFixed(2);
+      if (lastRenderedOffset !== offset) {
+        lastRenderedOffset = offset;
+        progressRing.style.strokeDashoffset = offset;
       }
+    }
+
+    const nextStatus = (!isRunning && !isPaused)
+      ? 'Ready'
+      : (isPaused ? 'Paused' : 'Resting...');
+    if (statusText && lastRenderedStatus !== nextStatus) {
+      lastRenderedStatus = nextStatus;
+      statusText.textContent = nextStatus;
     }
 
     // Update play/pause button icon only when active running state changes
@@ -135,32 +154,36 @@ const DeadryxTimer = (() => {
   }
 
   function tick() {
+    if (!isRunning || isPaused) return;
+    if (endTimestamp !== null) {
+      remainingSeconds = Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
+    } else if (remainingSeconds > 0) {
+      remainingSeconds--;
+    }
+
     if (remainingSeconds <= 0) {
       complete();
       return;
     }
 
-    remainingSeconds--;
-
-    // Countdown beeps at 3, 2, 1
-    if (remainingSeconds <= 3 && remainingSeconds > 0) {
+    // Countdown beeps at 3, 2, 1 (once per second even across wakeups)
+    if (remainingSeconds <= 3 && remainingSeconds > 0 && lastChimedSecond !== remainingSeconds) {
+      lastChimedSecond = remainingSeconds;
       playCountdownBeep();
       vibrate([100]);
     }
 
     updateDisplay();
-
-    if (remainingSeconds <= 0) {
-      complete();
-    }
   }
 
   function complete() {
     clearInterval(timerInterval);
     timerInterval = null;
+    endTimestamp = null;
+    lastChimedSecond = -1;
     isRunning = false;
     isPaused = false;
-    remainingSeconds = 0;
+    remainingSeconds = totalSeconds;
 
     playCompletionChime();
     vibrate([200, 100, 200, 100, 300]);
@@ -176,9 +199,11 @@ const DeadryxTimer = (() => {
 
   function start(seconds) {
     if (timerInterval) clearInterval(timerInterval);
-    
+
     totalSeconds = seconds || totalSeconds;
     remainingSeconds = totalSeconds;
+    endTimestamp = Date.now() + remainingSeconds * 1000;
+    lastChimedSecond = -1;
     isRunning = true;
     isPaused = false;
 
@@ -186,17 +211,22 @@ const DeadryxTimer = (() => {
     if (timerEl) timerEl.classList.add('expanded');
 
     updateDisplay();
-    timerInterval = setInterval(tick, 1000);
+    timerInterval = setInterval(tick, 250);
   }
 
   function togglePause() {
     if (!isRunning) return;
-    
+
     if (isPaused) {
       isPaused = false;
-      timerInterval = setInterval(tick, 1000);
+      endTimestamp = Date.now() + remainingSeconds * 1000;
+      timerInterval = setInterval(tick, 250);
     } else {
+      if (endTimestamp !== null) {
+        remainingSeconds = Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
+      }
       isPaused = true;
+      endTimestamp = null;
       clearInterval(timerInterval);
       timerInterval = null;
     }
@@ -206,15 +236,28 @@ const DeadryxTimer = (() => {
   function reset() {
     clearInterval(timerInterval);
     timerInterval = null;
+    endTimestamp = null;
+    lastChimedSecond = -1;
     isRunning = false;
     isPaused = false;
-    remainingSeconds = 0;
+    remainingSeconds = totalSeconds;
     updateDisplay();
   }
 
   function adjustTime(delta) {
     if (isRunning && !isPaused) {
+      if (endTimestamp !== null) {
+        remainingSeconds = Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
+      }
       remainingSeconds = Math.max(0, remainingSeconds + delta);
+      totalSeconds = Math.max(totalSeconds, remainingSeconds);
+      endTimestamp = Date.now() + remainingSeconds * 1000;
+      if (remainingSeconds <= 0) {
+        complete();
+        return;
+      }
+    } else if (isPaused) {
+      remainingSeconds = Math.max(5, remainingSeconds + delta);
       totalSeconds = Math.max(totalSeconds, remainingSeconds);
     } else {
       totalSeconds = Math.max(5, totalSeconds + delta);
@@ -222,6 +265,12 @@ const DeadryxTimer = (() => {
     }
     updateDisplay();
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isRunning && !isPaused) {
+      tick();
+    }
+  });
 
   function createTimerWidget() {
     if (document.getElementById('deadryxRestTimer')) {
@@ -231,6 +280,7 @@ const DeadryxTimer = (() => {
 
     const prefs = loadPrefs();
     totalSeconds = prefs.defaultTime || 90;
+    remainingSeconds = totalSeconds;
 
     const widget = document.createElement('div');
     widget.id = 'deadryxRestTimer';
@@ -470,7 +520,7 @@ const PlateCalculator = (() => {
         return;
       }
 
-      const perSideKg = (target - bar) / 2;
+      const perSideKg = Math.round(((target - bar) / 2) * 100) / 100;
       resultDiv.innerHTML = `
         <div class="plate-result-summary">
           <span class="plate-result-label">Per side:</span>
@@ -859,15 +909,20 @@ function exportHistoryToCSV() {
   // Build a muscle lookup from all available exercise data
   const muscleLookup = {};
   const allExercises = typeof exerciseSource !== 'undefined' ? exerciseSource : [];
-  const customs = JSON.parse(localStorage.getItem('deadryx-custom-exercises-v1') || '[]');
+  let customs = [];
+  try {
+    customs = JSON.parse(localStorage.getItem('deadryx-custom-exercises-v1') || '[]') || [];
+  } catch { customs = []; }
   [...allExercises, ...customs].forEach(ex => {
-    muscleLookup[ex.name.toLowerCase()] = ex.muscle || '';
+    if (ex && ex.name) muscleLookup[ex.name.toLowerCase()] = ex.muscle || '';
   });
 
   // Build day-of-week lookup from historical date
   function getDayOfWeek(dateStr) {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'long' });
+    const parts = String(dateStr || '').split('-').map(Number);
+    if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return '';
+    const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+    return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('en-US', { weekday: 'long' });
   }
 
   const rows = [['Date', 'Day', 'Exercise', 'Muscle Group', 'Set #', 'Set Type', 'Weight (kg)', 'Reps', 'RPE', 'Est. 1RM (kg)']];
@@ -875,16 +930,19 @@ function exportHistoryToCSV() {
   const sortedDates = Object.keys(historicalLog).sort();
   sortedDates.forEach(date => {
     const dayExercises = historicalLog[date];
+    if (!dayExercises || typeof dayExercises !== 'object') return;
     const dayName = getDayOfWeek(date);
 
     Object.keys(dayExercises).forEach(exerciseName => {
       const sets = dayExercises[exerciseName];
+      if (!sets || typeof sets !== 'object') return;
       const muscle = muscleLookup[exerciseName.toLowerCase()] || '';
-      
-      Object.keys(sets).sort((a, b) => parseInt(a) - parseInt(b)).forEach(setNum => {
+
+      Object.keys(sets).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).forEach(setNum => {
         const set = sets[setNum];
+        if (!set || typeof set !== 'object') return;
         const w = parseFloat(set.weight) || 0;
-        const r = parseInt(set.reps) || 0;
+        const r = parseInt(set.reps, 10) || 0;
         const tag = set.tag || 'N';
         const rpe = set.rpe || '';
         const e1rm = (w > 0 && r > 0) ? StrengthEngine.estimated1RM(w, r) : '';
@@ -895,7 +953,11 @@ function exportHistoryToCSV() {
   });
 
   if (rows.length <= 1) {
-    alert('No workout history found to export.');
+    if (typeof window.showToast === 'function') {
+      window.showToast('No workout history found to export.', 'info');
+    } else {
+      alert('No workout history found to export.');
+    }
     return;
   }
 

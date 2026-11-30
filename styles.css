@@ -5,8 +5,10 @@
   --panel: #0f141d;
   --panel-2: #141b25;
   --border: rgba(255, 255, 255, 0.08);
+  --border-light: rgba(255, 255, 255, 0.16);
   --text: #f4f7fb;
   --muted: #8694a9;
+  --accent: #60a5fa;
   --green: #60a5fa;
   --green-soft: rgba(96, 165, 250, 0.10);
   --accent2: #34d399;
@@ -24,8 +26,10 @@
   --panel: #ffffff;
   --panel-2: #f0f3f8;
   --border: rgba(0, 0, 0, 0.1);
+  --border-light: rgba(0, 0, 0, 0.18);
   --text: #0f172a;
   --muted: #475569;
+  --accent: #2563eb;
   --green: #2563eb;
   --green-soft: rgba(37, 99, 235, 0.12);
   --accent2: #047857;
@@ -2698,7 +2702,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 
 #bmiMiniChart {
   width: 100%;
-  height: auto;
+  height: 116px;
+  max-height: 130px;
+  display: block;
   background: var(--panel-2);
   border-radius: 10px;
   padding: 0.4rem;
@@ -3004,7 +3010,6 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .quote-text {
   text-align: center;
   line-height: 1.5;
-  will-change: transform, opacity, filter;
 }
 
 /* Quote text exit animation */
@@ -3274,6 +3279,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 }
 
 .media-timestamp {
+  position: static;
+  background: transparent;
+  pointer-events: auto;
   padding: 0.65rem 0.85rem;
   font-size: 0.82rem;
   color: var(--muted);
@@ -4943,7 +4951,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 @media (min-width: 769px) {
   .tools-fab-container {
     bottom: 24px;
-    right: 90px;
+    right: 128px;
   }
 }
 

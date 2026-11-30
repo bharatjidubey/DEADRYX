@@ -5,7 +5,11 @@ const editNotesBtn = document.getElementById("editNotesBtn");
 const saveIndicator = document.getElementById("saveIndicator");
 
 const params = new URLSearchParams(window.location.search);
-let exerciseName = params.get("exercise") || "";
+const FORBIDDEN_KEYS = (typeof window !== "undefined" && window.FORBIDDEN_JSON_KEYS)
+  ? window.FORBIDDEN_JSON_KEYS
+  : new Set(["__proto__", "constructor", "prototype"]);
+const rawExerciseParam = (params.get("exercise") || "").trim();
+let exerciseName = FORBIDDEN_KEYS.has(rawExerciseParam) ? "" : rawExerciseParam;
 
 function getAllAvailableExercises() {
   const set = new Set();
@@ -76,15 +80,18 @@ function initExerciseSelect() {
 }
 
 function switchExercise(newName) {
+  const clean = String(newName || "").trim();
+  if (!clean || FORBIDDEN_KEYS.has(clean)) return;
   if (autoSaveTimeout) {
     clearTimeout(autoSaveTimeout);
+    autoSaveTimeout = null;
     saveNotes();
   }
-  exerciseName = newName;
+  exerciseName = clean;
   if (exerciseTitle) {
     exerciseTitle.textContent = `${exerciseName} Notes`;
   }
-  const newUrl = new URL(window.location);
+  const newUrl = new URL(window.location.href);
   newUrl.searchParams.set("exercise", exerciseName);
   window.history.replaceState({}, "", newUrl);
 
@@ -106,12 +113,14 @@ function loadNotes() {
     const raw = (typeof window.safeStorageGet === "function")
       ? window.safeStorageGet(NOTES_KEY)
       : localStorage.getItem(NOTES_KEY);
-    return raw ? JSON.parse(raw) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (typeof window.sanitizeParsedJson === "function") ? window.sanitizeParsedJson(parsed) : (parsed || {});
   } catch (error) { return {}; }
 }
 
 function saveNotes() {
-  if (!notesArea) return;
+  if (!notesArea || !exerciseName || FORBIDDEN_KEYS.has(exerciseName)) return;
   const allNotes = loadNotes();
   const MAX_NOTE_CHARS = 20000;
   let content = notesArea.value || "";
@@ -161,7 +170,10 @@ if (editNotesBtn && notesArea) {
       editNotesBtn.style.background = "";
       editNotesBtn.style.color = "";
 
-      if (autoSaveTimeout) clearTimeout(autoSaveTimeout);
+      if (autoSaveTimeout) {
+        clearTimeout(autoSaveTimeout);
+        autoSaveTimeout = null;
+      }
       saveNotes();
     }
   });
@@ -177,6 +189,7 @@ if (editNotesBtn && notesArea) {
     }
 
     autoSaveTimeout = setTimeout(() => {
+      autoSaveTimeout = null;
       saveNotes();
     }, 750);
   });
