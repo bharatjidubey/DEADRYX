@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deadryx-cache-v18';
+const CACHE_NAME = 'deadryx-cache-v19';
 
 // Core local files cached synchronously during service worker install
 const ASSETS_TO_CACHE = [
@@ -19,6 +19,8 @@ const ASSETS_TO_CACHE = [
   './analysis.js',
   './memories.js',
   './gdrive-sync.js',
+  './vendor/chart.umd.min.js',
+  './vendor/confetti.browser.min.js',
   './logo.png',
   './logo-96.png',
   './favicon.png',
@@ -26,11 +28,8 @@ const ASSETS_TO_CACHE = [
   './manifest.json'
 ];
 
-// Trusted third-party static libraries pre-cached on best-effort basis
-const OPTIONAL_CDN_ASSETS = [
-  'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js',
-  'https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js'
-];
+// Optional third-party static libraries pre-cached on best-effort basis
+const OPTIONAL_CDN_ASSETS = [];
 
 const CACHEABLE_CDN_HOSTS = new Set([
   'cdn.jsdelivr.net',

@@ -508,6 +508,262 @@ function renderChart(viewMode = "thisYear") {
 
   const isLightTheme = document.documentElement.getAttribute("data-theme") === "light";
 
+  /**
+   * Draws reference lines and hovered-dot concentric indicator on a progress chart canvas.
+   */
+  function drawChartOverlays(ctx, { xLeft, xRight, yTop, yBottom, getYForValue, activePt, currentTargetWeight: targetW, latestThirdSetWeight: thirdW, isLight }) {
+    let targetYPx = null;
+
+    if (targetW !== null && targetW > 0) {
+      const yPixel = getYForValue(targetW);
+      if (yPixel >= yTop && yPixel <= yBottom) {
+        targetYPx = yPixel;
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([5, 5]);
+        ctx.moveTo(xLeft, yPixel);
+        ctx.lineTo(xRight, yPixel);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "rgba(77, 163, 255, 0.7)";
+        ctx.stroke();
+
+        ctx.font = "bold 12px 'Inter', sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = isLight ? "rgba(37, 99, 235, 0.95)" : "rgba(77, 163, 255, 0.92)";
+        const labelY = (yPixel - 8 < yTop + 12) ? yPixel + 15 : yPixel - 8;
+        ctx.fillText("🎯 Target: " + targetW + "kg", xLeft + 12, labelY);
+        ctx.restore();
+      }
+    }
+
+    if (thirdW !== null && thirdW > 0) {
+      const yPixel = getYForValue(thirdW);
+      if (yPixel >= yTop && yPixel <= yBottom) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([3, 3]);
+        ctx.moveTo(xLeft, yPixel);
+        ctx.lineTo(xRight, yPixel);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "rgba(245, 201, 95, 0.7)";
+        ctx.stroke();
+
+        ctx.font = "bold 12px 'Inter', sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = isLight ? "rgba(180, 83, 9, 0.95)" : "rgba(245, 201, 95, 0.92)";
+        const collides = targetYPx !== null && Math.abs(targetYPx - yPixel) < 18;
+        const labelText = "🏋️ Latest 3rd Set: " + thirdW + "kg";
+        const labelX = collides ? Math.max(xLeft + 12, xRight - ctx.measureText(labelText).width - 12) : xLeft + 12;
+        const labelY = (yPixel - 8 < yTop + 12) ? yPixel + 15 : yPixel - 8;
+        ctx.fillText(labelText, labelX, labelY);
+        ctx.restore();
+      }
+    }
+
+    if (activePt && !activePt.skip && Number.isFinite(activePt.x) && Number.isFinite(activePt.y)) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.2)" : "rgba(255, 255, 255, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.moveTo(activePt.x, yTop);
+      ctx.lineTo(activePt.x, yBottom);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      const bgFill = isLight ? "#f0f3f8" : "#0b0f16";
+      const outerRingColor = isLight ? "#059669" : "#ffffff";
+      const innerDotColor = isLight ? "#059669" : "#36e28a";
+
+      ctx.fillStyle = bgFill;
+      ctx.beginPath();
+      ctx.arc(activePt.x, activePt.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = outerRingColor;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(activePt.x, activePt.y, 10, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = innerDotColor;
+      ctx.beginPath();
+      ctx.arc(activePt.x, activePt.y, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Native Canvas 2D fallback renderer so exercise graphs still render even if Chart.js is unavailable.
+   */
+  function renderNativeFallbackChart() {
+    if (!progressChartCanvas) return null;
+    let latestMetaData = [];
+    let resizeTimer = null;
+
+    const adapter = {
+      width: 640,
+      height: 360,
+      getDatasetMeta: () => ({ data: latestMetaData }),
+      update: () => draw(),
+      destroy: () => {
+        window.removeEventListener("resize", onResize);
+        clearTimeout(resizeTimer);
+      }
+    };
+
+    const draw = () => {
+      const ctx = progressChartCanvas.getContext("2d");
+      if (!ctx) return;
+      const wrap = progressChartCanvas.parentElement;
+      progressChartCanvas.style.width = "100%";
+      progressChartCanvas.style.height = "100%";
+      const W = Math.max(260, Math.round((wrap ? wrap.clientWidth : 0) || progressChartCanvas.clientWidth || 640));
+      const H = Math.max(240, Math.round((wrap ? wrap.clientHeight : 0) || progressChartCanvas.clientHeight || 360));
+      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      progressChartCanvas.width = Math.round(W * dpr);
+      progressChartCanvas.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      adapter.width = W;
+      adapter.height = H;
+
+      const isLight = document.documentElement.getAttribute("data-theme") === "light";
+      const pad = { t: 18, r: 18, b: 34, l: 46 };
+      const plotW = Math.max(40, W - pad.l - pad.r);
+      const plotH = Math.max(40, H - pad.t - pad.b);
+
+      const yMin = Number.isFinite(yAxisMin) ? yAxisMin : 0;
+      const yMax = (Number.isFinite(yAxisMax) && yAxisMax > yMin) ? yAxisMax : yMin + 10;
+      const getYForValue = (val) => pad.t + plotH - ((val - yMin) / (yMax - yMin)) * plotH;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Horizontal gridlines & Y ticks
+      const tickCount = 5;
+      ctx.font = "11px 'Inter', sans-serif";
+      const tickColor = isLight ? "#64748b" : "#97a3b6";
+      const gridColor = isLight ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.04)";
+      const borderColor = isLight ? "rgba(15, 23, 42, 0.1)" : "rgba(255, 255, 255, 0.08)";
+
+      for (let i = 0; i <= tickCount; i++) {
+        const frac = i / tickCount;
+        const val = yMin + (yMax - yMin) * (1 - frac);
+        const y = pad.t + plotH * frac;
+        ctx.strokeStyle = i === tickCount ? borderColor : gridColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad.l, y);
+        ctx.lineTo(pad.l + plotW, y);
+        ctx.stroke();
+
+        const label = Number.isInteger(Math.round(val * 10) / 10) ? String(Math.round(val)) : val.toFixed(1);
+        ctx.fillStyle = tickColor;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, pad.l - 8, y);
+      }
+
+      // Compute point positions aligned with labels (preserving spanGaps across nulls)
+      const count = labels.length;
+      const points = [];
+      const activePts = [];
+      for (let i = 0; i < count; i++) {
+        const x = count <= 1 ? pad.l + plotW / 2 : pad.l + (i / (count - 1)) * plotW;
+        const v = dataPoints[i];
+        if (typeof v === "number" && Number.isFinite(v)) {
+          const pt = { x, y: getYForValue(v), skip: false };
+          points.push(pt);
+          activePts.push(pt);
+        } else {
+          points.push({ x, y: NaN, skip: true });
+        }
+      }
+      latestMetaData = points;
+
+      // X-axis labels (up to 10 evenly spaced)
+      if (count > 0) {
+        const maxXLabels = Math.min(10, count);
+        const step = count <= maxXLabels ? 1 : Math.ceil((count - 1) / (maxXLabels - 1));
+        ctx.fillStyle = tickColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        let lastLabelRight = -Infinity;
+        for (let i = 0; i < count; i += step) {
+          const x = count <= 1 ? pad.l + plotW / 2 : pad.l + (i / (count - 1)) * plotW;
+          const lbl = String(labels[i] || "");
+          const w = ctx.measureText(lbl).width;
+          if (x - w / 2 > lastLabelRight + 8) {
+            ctx.fillText(lbl, x, pad.t + plotH + 10);
+            lastLabelRight = x + w / 2;
+          }
+        }
+      }
+
+      // Area fill + curve across valid points
+      if (activePts.length > 1) {
+        const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + plotH);
+        grad.addColorStop(0, "rgba(54, 226, 138, 0.35)");
+        grad.addColorStop(1, "rgba(54, 226, 138, 0.0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(activePts[0].x, pad.t + plotH);
+        activePts.forEach(p => ctx.lineTo(p.x, p.y));
+        ctx.lineTo(activePts[activePts.length - 1].x, pad.t + plotH);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = "#36e28a";
+        ctx.lineWidth = 3;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        activePts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.stroke();
+      }
+
+      // Data points
+      const ptRadius = activePts.length === 1 ? 8 : 5.5;
+      const ptFill = isLight ? "#ffffff" : "#0b0f16";
+      const ptStroke = isLight ? "#059669" : "#36e28a";
+      activePts.forEach(p => {
+        ctx.fillStyle = ptFill;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ptRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ptStroke;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      });
+
+      const activePt = hoveredDotIndex !== null ? points[hoveredDotIndex] : null;
+      drawChartOverlays(ctx, {
+        xLeft: pad.l,
+        xRight: pad.l + plotW,
+        yTop: pad.t,
+        yBottom: pad.t + plotH,
+        getYForValue,
+        activePt,
+        currentTargetWeight,
+        latestThirdSetWeight,
+        isLight
+      });
+    };
+
+    const onResize = () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (chartInstance === adapter) draw();
+      }, 100);
+    };
+
+    window.addEventListener("resize", onResize, { passive: true });
+    draw();
+    return adapter;
+  }
+
   const customStickersPlugin = {
     id: 'customStickers',
     afterDatasetsDraw: (chart) => {
@@ -515,99 +771,25 @@ function renderChart(viewMode = "thisYear") {
       const xAxis = chart.scales.x;
       const yAxis = chart.scales.y;
       const isLight = document.documentElement.getAttribute("data-theme") === "light";
+      const meta = chart.getDatasetMeta(0);
+      const activePt = (hoveredDotIndex !== null && meta && meta.data) ? meta.data[hoveredDotIndex] : null;
 
-      let targetYPx = null;
-
-      if (currentTargetWeight !== null && currentTargetWeight > 0) {
-        const yPixel = yAxis.getPixelForValue(currentTargetWeight);
-        if (yPixel >= yAxis.top && yPixel <= yAxis.bottom) {
-          targetYPx = yPixel;
-          ctx.save();
-          ctx.beginPath();
-          ctx.setLineDash([5, 5]);
-          ctx.moveTo(xAxis.left, yPixel);
-          ctx.lineTo(xAxis.right, yPixel);
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = "rgba(77, 163, 255, 0.7)";
-          ctx.stroke();
-
-          ctx.font = "bold 12px 'Inter', sans-serif";
-          ctx.fillStyle = isLight ? "rgba(37, 99, 235, 0.95)" : "rgba(77, 163, 255, 0.92)";
-          const labelY = (yPixel - 8 < yAxis.top + 12) ? yPixel + 15 : yPixel - 8;
-          ctx.fillText("🎯 Target: " + currentTargetWeight + "kg", xAxis.left + 12, labelY);
-          ctx.restore();
-        }
-      }
-
-      if (latestThirdSetWeight !== null && latestThirdSetWeight > 0) {
-        const yPixel = yAxis.getPixelForValue(latestThirdSetWeight);
-        if (yPixel >= yAxis.top && yPixel <= yAxis.bottom) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.setLineDash([3, 3]);
-          ctx.moveTo(xAxis.left, yPixel);
-          ctx.lineTo(xAxis.right, yPixel);
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = "rgba(245, 201, 95, 0.7)";
-          ctx.stroke();
-
-          ctx.font = "bold 12px 'Inter', sans-serif";
-          ctx.fillStyle = isLight ? "rgba(180, 83, 9, 0.95)" : "rgba(245, 201, 95, 0.92)";
-          const collides = targetYPx !== null && Math.abs(targetYPx - yPixel) < 18;
-          const labelText = "🏋️ Latest 3rd Set: " + latestThirdSetWeight + "kg";
-          const labelX = collides ? Math.max(xAxis.left + 12, xAxis.right - ctx.measureText(labelText).width - 12) : xAxis.left + 12;
-          const labelY = (yPixel - 8 < yAxis.top + 12) ? yPixel + 15 : yPixel - 8;
-          ctx.fillText(labelText, labelX, labelY);
-          ctx.restore();
-        }
-      }
-
-      // Draw concentric target ring & subtle guide line on hovered dot
-      if (hoveredDotIndex !== null) {
-        const meta = chart.getDatasetMeta(0);
-        const pt = meta && meta.data ? meta.data[hoveredDotIndex] : null;
-        if (pt && !pt.skip && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-          ctx.save();
-
-          // Subtle vertical guide line
-          ctx.beginPath();
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.2)" : "rgba(255, 255, 255, 0.25)";
-          ctx.lineWidth = 1;
-          ctx.moveTo(pt.x, yAxis.top);
-          ctx.lineTo(pt.x, yAxis.bottom);
-          ctx.stroke();
-
-          // Outer concentric ring with crisp gap around inner dot
-          ctx.setLineDash([]);
-          const bgFill = isLight ? "#f0f3f8" : "#0b0f16";
-          const outerRingColor = isLight ? "#059669" : "#ffffff";
-          const innerDotColor = isLight ? "#059669" : "#36e28a";
-
-          ctx.fillStyle = bgFill;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = outerRingColor;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 10, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.fillStyle = innerDotColor;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 5.5, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.restore();
-        }
-      }
+      drawChartOverlays(ctx, {
+        xLeft: xAxis.left,
+        xRight: xAxis.right,
+        yTop: yAxis.top,
+        yBottom: yAxis.bottom,
+        getYForValue: (v) => yAxis.getPixelForValue(v),
+        activePt,
+        currentTargetWeight,
+        latestThirdSetWeight,
+        isLight
+      });
     }
   };
 
   if (typeof Chart === "undefined") {
-    showChartEmptyState("Chart library could not load offline. Please connect to the internet once or refresh to inspect graphs.");
+    chartInstance = renderNativeFallbackChart();
     return;
   }
 
