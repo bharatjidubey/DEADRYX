@@ -335,6 +335,11 @@ function importAllData(file) {
           }
         });
 
+        // Stamp fresh write time so manual import wins over stale/earlier-broken cloud sync on reload
+        if (imported > 0) {
+          updateLastWriteTime();
+        }
+
         resolve(imported);
       } catch (err) {
         reject(err);

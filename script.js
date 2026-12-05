@@ -1697,10 +1697,14 @@ function wireFileDropzone(elem, onFileDrop) {
 
 function parseJsonValue(val, fallback) {
   if (val === undefined || val === null) return fallback;
+  let parsed = val;
   if (typeof val === "string") {
-    try { return JSON.parse(val) || fallback; } catch { return fallback; }
+    try { parsed = JSON.parse(val); } catch { return fallback; }
   }
-  return val || fallback;
+  if (parsed === undefined || parsed === null) return fallback;
+  return (typeof window.sanitizeParsedJson === "function")
+    ? (window.sanitizeParsedJson(parsed) ?? fallback)
+    : parsed;
 }
 
 if (importBtn && importFile) {
@@ -1823,9 +1827,10 @@ function mergeAIWorkoutPlan(data) {
   const result = { splitUpdated: 0, exercisesAdded: 0, bmiUpdated: false };
 
   // 1. Merge/Update Split Configuration (if provided)
-  if (Array.isArray(data.split) && data.split.length > 0) {
+  const incomingSplit = parseJsonValue(data.split || data["deadryx-split-config-v1"], null);
+  if (Array.isArray(incomingSplit) && incomingSplit.length > 0) {
     const dayMap = {};
-    data.split.forEach(s => {
+    incomingSplit.forEach(s => {
       if (s && s.day && Array.isArray(s.muscles)) {
         dayMap[s.day.trim().toLowerCase()] = s.muscles.map(m => String(m).trim()).filter(Boolean);
       }
@@ -1843,7 +1848,7 @@ function mergeAIWorkoutPlan(data) {
 
     // Add any days from imported split not currently in workoutPlan
     for (const dKey in dayMap) {
-      const matchSplit = data.split.find(s => s && s.day && s.day.trim().toLowerCase() === dKey);
+      const matchSplit = incomingSplit.find(s => s && s.day && s.day.trim().toLowerCase() === dKey);
       if (matchSplit) {
         workoutPlan.push({
           day: matchSplit.day.trim(),
@@ -1856,14 +1861,15 @@ function mergeAIWorkoutPlan(data) {
   }
 
   // 2. Merge Custom Exercises (additive merge, scoped per day)
-  if (Array.isArray(data.customExercises) && data.customExercises.length > 0) {
+  const incomingExercises = parseJsonValue(data.customExercises || data["deadryx-custom-exercises-v1"], null);
+  if (Array.isArray(incomingExercises) && incomingExercises.length > 0) {
     // Unhide exercises if they were previously hidden
-    const toUnhideLower = data.customExercises.map(e => e.name ? e.name.toLowerCase().trim() : "");
+    const toUnhideLower = incomingExercises.map(e => e && e.name ? String(e.name).toLowerCase().trim() : "").filter(Boolean);
     hiddenExercises = hiddenExercises.filter(h => !toUnhideLower.includes(h.toLowerCase()));
     persistHiddenExercises();
 
-    data.customExercises.forEach(ex => {
-      if (!ex.name) return;
+    incomingExercises.forEach(ex => {
+      if (!ex || !ex.name) return;
       const cleanName = String(ex.name).trim().slice(0, 100);
       if (!cleanName) return;
       const cleanMuscle = ex.muscle ? String(ex.muscle).trim().slice(0, 50) : "Other";
@@ -2226,17 +2232,20 @@ async function handleUploadedAIPlanFile(file) {
       ? window.sanitizeParsedJson(rawParsed)
       : rawParsed;
 
-    // Validate structure & normalize backup or AI plan keys
-    const splitData = data.split || data["deadryx-split-config-v1"];
-    const customExData = data.customExercises || data["deadryx-custom-exercises-v1"];
-    const hasHistory = data.workoutHistory || data["deadryx-workout-history-v1"] || data.historicalLog || data["deadryx-historical-log-v1"];
+    // Validate structure & normalize backup (stringified keys) or AI plan (array/object keys)
+    const splitData = parseJsonValue(data.split || data["deadryx-split-config-v1"], null);
+    const customExData = parseJsonValue(data.customExercises || data["deadryx-custom-exercises-v1"], null);
+    const hasHistory = parseJsonValue(
+      data.workoutHistory || data["deadryx-workout-history-v1"] || data.historicalLog || data["deadryx-historical-log-v1"],
+      null
+    );
 
     if (!data || typeof data !== "object" || (!splitData && !customExData && !hasHistory)) {
       throw new Error("File does not contain a valid DEADRYX workout plan JSON (missing 'split' or 'customExercises').");
     }
 
-    if (!data.split && splitData) data.split = splitData;
-    if (!data.customExercises && customExData) data.customExercises = customExData;
+    if (Array.isArray(splitData)) data.split = splitData;
+    if (Array.isArray(customExData)) data.customExercises = customExData;
 
     parsedAIPlanData = data;
 
@@ -2260,37 +2269,47 @@ function resetAndApplyAIWorkoutPlan(data) {
     throw new Error("Invalid plan data.");
   }
 
-  // 1. Restore workout history from file if included, otherwise wipe for a clean slate
+  // 1. Restore workout history & state from file if included, otherwise wipe for a clean slate
+  const saveKey = typeof window.safeStorageSet === "function"
+    ? window.safeStorageSet
+    : ((k, v) => localStorage.setItem(k, v));
+
   const fileWorkoutHistory = data["deadryx-workout-history-v1"] || data.workoutHistory;
   const fileHistoricalLog = data["deadryx-historical-log-v1"] || data.historicalLog;
   const fileAttendance = data["deadryx-attendance-v1"] || data.attendance;
   const filePRs = data["deadryx-pr-records-v1"] || data.prRecords;
   const fileTargets = data["deadryx-targets-v1"] || data.targets;
   const fileNotes = data["deadryx-notes-v1"] || data.notes;
+  const fileHidden = parseJsonValue(data["deadryx-hidden-exercises-v1"] || data.hiddenExercises, []);
+  const fileOrder = parseJsonValue(data["deadryx-exercise-order-v1"] || data.exerciseOrder, {});
 
   if (fileWorkoutHistory || fileHistoricalLog) {
     workoutHistory = parseJsonValue(fileWorkoutHistory, {});
     historicalLog = parseJsonValue(fileHistoricalLog, {});
     attendanceHistory = parseJsonValue(fileAttendance, {});
     customExercises = [];
-    hiddenExercises = [];
-    exerciseOrder = {};
+    hiddenExercises = Array.isArray(fileHidden) ? fileHidden : [];
+    exerciseOrder = (fileOrder && typeof fileOrder === "object" && !Array.isArray(fileOrder)) ? fileOrder : {};
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(workoutHistory));
-    localStorage.setItem(HISTORICAL_KEY, JSON.stringify(historicalLog));
-    localStorage.setItem(ATTENDANCE_KEY, JSON.stringify(attendanceHistory));
-    localStorage.setItem(CUSTOM_EXERCISES_KEY, JSON.stringify([]));
-    localStorage.setItem(HIDDEN_EXERCISES_KEY, JSON.stringify([]));
-    localStorage.setItem(EXERCISE_ORDER_KEY, JSON.stringify({}));
+    persistHistory();
+    persistHistoricalLog();
+    persistAttendanceHistory();
+    persistCustomExercises();
+    persistHiddenExercises();
+    persistExerciseOrder();
 
     if (filePRs) {
-      localStorage.setItem("deadryx-pr-records-v1", typeof filePRs === "string" ? filePRs : JSON.stringify(filePRs));
+      saveKey("deadryx-pr-records-v1", JSON.stringify(parseJsonValue(filePRs, {})));
     }
     if (fileTargets) {
-      localStorage.setItem("deadryx-targets-v1", typeof fileTargets === "string" ? fileTargets : JSON.stringify(fileTargets));
+      saveKey("deadryx-targets-v1", JSON.stringify(parseJsonValue(fileTargets, {})));
     }
     if (fileNotes) {
-      localStorage.setItem("deadryx-notes-v1", typeof fileNotes === "string" ? fileNotes : JSON.stringify(fileNotes));
+      saveKey("deadryx-notes-v1", JSON.stringify(parseJsonValue(fileNotes, {})));
+    }
+    const fileMediaSync = data["deadryx-media-sync-v1"] || data.mediaSync;
+    if (fileMediaSync) {
+      saveKey("deadryx-media-sync-v1", JSON.stringify(parseJsonValue(fileMediaSync, {})));
     }
   } else {
     workoutHistory = {};
@@ -2300,18 +2319,19 @@ function resetAndApplyAIWorkoutPlan(data) {
     hiddenExercises = [];
     exerciseOrder = {};
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({}));
-    localStorage.setItem(HISTORICAL_KEY, JSON.stringify({}));
-    localStorage.setItem(ATTENDANCE_KEY, JSON.stringify({}));
-    localStorage.setItem(CUSTOM_EXERCISES_KEY, JSON.stringify([]));
-    localStorage.setItem(HIDDEN_EXERCISES_KEY, JSON.stringify([]));
-    localStorage.setItem(EXERCISE_ORDER_KEY, JSON.stringify({}));
-    localStorage.setItem("deadryx-pr-records-v1", JSON.stringify({}));
+    persistHistory();
+    persistHistoricalLog();
+    persistAttendanceHistory();
+    persistCustomExercises();
+    persistHiddenExercises();
+    persistExerciseOrder();
+    saveKey("deadryx-pr-records-v1", JSON.stringify({}));
   }
 
   // 2. Set new split configuration
-  if (Array.isArray(data.split) && data.split.length > 0) {
-    workoutPlan = data.split.map(s => ({
+  const incomingSplit = parseJsonValue(data.split || data["deadryx-split-config-v1"], null);
+  if (Array.isArray(incomingSplit) && incomingSplit.length > 0) {
+    workoutPlan = incomingSplit.map(s => ({
       day: s.day ? s.day.trim() : "Unknown",
       muscles: Array.isArray(s.muscles) ? s.muscles.map(m => m.trim()) : []
     }));
@@ -2324,9 +2344,10 @@ function resetAndApplyAIWorkoutPlan(data) {
   }
 
   // 3. Set custom exercises
-  if (Array.isArray(data.customExercises)) {
-    data.customExercises.forEach(ex => {
-      if (!ex.name) return;
+  const incomingCustomEx = parseJsonValue(data.customExercises || data["deadryx-custom-exercises-v1"], null);
+  if (Array.isArray(incomingCustomEx)) {
+    incomingCustomEx.forEach(ex => {
+      if (!ex || !ex.name) return;
       const cleanName = String(ex.name).trim().slice(0, 100);
       if (!cleanName) return;
       const specificDay = ex.specificDay ? String(ex.specificDay).trim().slice(0, 30) : null;
@@ -2337,8 +2358,11 @@ function resetAndApplyAIWorkoutPlan(data) {
         sets: Math.min(15, Math.max(1, parseInt(ex.sets, 10) || 3))
       });
       if (specificDay) {
-        if (!exerciseOrder[specificDay]) exerciseOrder[specificDay] = [];
-        exerciseOrder[specificDay].push(cleanName.toLowerCase());
+        if (!Array.isArray(exerciseOrder[specificDay])) exerciseOrder[specificDay] = [];
+        const lowerName = cleanName.toLowerCase();
+        if (!exerciseOrder[specificDay].includes(lowerName)) {
+          exerciseOrder[specificDay].push(lowerName);
+        }
       }
     });
     persistCustomExercises();
@@ -2631,13 +2655,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 });
 
-// Synchronize UI across open tabs when localStorage updates elsewhere
-window.addEventListener("storage", (e) => {
-  const watched = new Set([
-    SPLIT_CONFIG_KEY, STORAGE_KEY, HISTORICAL_KEY,
-    ATTENDANCE_KEY, CUSTOM_EXERCISES_KEY, HIDDEN_EXERCISES_KEY, EXERCISE_ORDER_KEY
-  ]);
-  if (!watched.has(e.key)) return;
+// Reload module-level state from localStorage cleanly (shared by cross-tab storage & Drive sync)
+function reloadStateFromStorage(shouldRender = true) {
   workoutPlan = loadWorkoutPlan();
   workoutHistory = loadHistory();
   attendanceHistory = loadAttendanceHistory();
@@ -2645,9 +2664,26 @@ window.addEventListener("storage", (e) => {
   customExercises = loadCustomExercises();
   hiddenExercises = loadHiddenExercises();
   exerciseOrder = loadExerciseOrder();
-  renderSidebarSplit();
-  renderCalendar();
-  renderWorkoutDay();
-  renderAttendance();
-  if (typeof renderStats === "function") renderStats(true);
+  if (typeof selectedDayIndex !== "undefined" && Array.isArray(workoutPlan) && selectedDayIndex >= workoutPlan.length) {
+    selectedDayIndex = 0;
+  }
+  if (shouldRender) {
+    if (typeof renderSidebarSplit === "function") renderSidebarSplit();
+    if (typeof renderCalendar === "function") renderCalendar();
+    if (typeof renderWorkoutDay === "function") renderWorkoutDay();
+    if (typeof renderAttendance === "function") renderAttendance();
+    if (typeof renderBMIPanel === "function") renderBMIPanel();
+    if (typeof renderStats === "function") renderStats(true);
+  }
+}
+window.reloadStateFromStorage = reloadStateFromStorage;
+
+// Synchronize UI across open tabs when localStorage updates elsewhere
+window.addEventListener("storage", (e) => {
+  const watched = new Set([
+    SPLIT_CONFIG_KEY, STORAGE_KEY, HISTORICAL_KEY,
+    ATTENDANCE_KEY, CUSTOM_EXERCISES_KEY, HIDDEN_EXERCISES_KEY, EXERCISE_ORDER_KEY
+  ]);
+  if (!watched.has(e.key)) return;
+  reloadStateFromStorage(true);
 });

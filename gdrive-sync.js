@@ -842,6 +842,9 @@ async function fetchAndSyncFromDrive() {
         await performUploadToDrive();
       } else {
         processDriveDataAndSaveLocal(data);
+        if (typeof window !== 'undefined' && typeof window.reloadStateFromStorage === 'function') {
+          window.reloadStateFromStorage(false);
+        }
         updateSyncStatus("Synced: " + new Date().toLocaleTimeString());
 
         // Refresh UI if functions are available on the current page
@@ -851,6 +854,7 @@ async function fetchAndSyncFromDrive() {
         if (typeof renderAttendance === 'function') renderAttendance();
         if (typeof renderBMIPanel === 'function') renderBMIPanel();
         if (typeof initNotes === 'function') initNotes();
+        if (typeof initExerciseSelect === 'function') initExerciseSelect();
         if (typeof renderChart === 'function') renderChart(typeof currentViewMode !== 'undefined' ? currentViewMode : "thisYear");
         if (typeof updateStatsPanels === 'function') updateStatsPanels();
 
