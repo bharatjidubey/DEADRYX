@@ -93,6 +93,118 @@ function sanitizeCsvCell(cell) {
 }
 window.sanitizeCsvCell = sanitizeCsvCell;
 
+// ================== SHARED TARGET DEADLINE HELPERS ==================
+function isValidCalendarYMD(y, m, d) {
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+window.isValidCalendarYMD = isValidCalendarYMD;
+
+function formatTargetDeadline(stored) {
+  if (!stored) return "";
+  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(stored)) {
+    const [y, m, d] = stored.split("-");
+    const mi = parseInt(m, 10) - 1;
+    if (months[mi]) return parseInt(d, 10) + " " + months[mi] + " " + y;
+  }
+  if (/^\d{4}-\d{2}$/.test(stored)) {
+    const [y, m] = stored.split("-");
+    const mi = parseInt(m, 10) - 1;
+    if (months[mi]) return "1 " + months[mi] + " " + y;
+  }
+  return stored;
+}
+window.formatTargetDeadline = formatTargetDeadline;
+
+function parseTargetDeadline(text) {
+  if (!text) return "";
+  const t = String(text).trim();
+  if (!t) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) {
+    const [y, m, d] = t.split("-").map(Number);
+    return isValidCalendarYMD(y, m, d) ? t : null;
+  }
+  if (/^\d{4}-\d{2}$/.test(t)) {
+    const [y, m] = t.split("-").map(Number);
+    return isValidCalendarYMD(y, m, 1) ? `${t}-01` : null;
+  }
+  const dmy = t.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{4})$/);
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const mon = parseInt(dmy[2], 10);
+    const yr = parseInt(dmy[3], 10);
+    return isValidCalendarYMD(yr, mon, day)
+      ? `${yr}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`
+      : null;
+  }
+  const months = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+  const parts = t.replace(",", "").toLowerCase().split(/\s+/);
+  if (parts.length === 3) {
+    const day = parseInt(parts[0], 10);
+    const mi = months.indexOf(parts[1].substring(0, 3));
+    const yr = parseInt(parts[2], 10);
+    if (/^\d{4}$/.test(parts[2]) && mi >= 0 && isValidCalendarYMD(yr, mi + 1, day)) {
+      return `${yr}-${String(mi + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+window.parseTargetDeadline = parseTargetDeadline;
+
+function getExerciseMaxWeight(historicalLog, exName, viewMode = "lifetime") {
+  if (!historicalLog || typeof historicalLog !== "object" || !exName) return 0;
+  const cleanTarget = String(exName).trim().toLowerCase();
+  const currentYear = new Date().getFullYear();
+  let maxWeight = 0;
+
+  Object.keys(historicalLog).forEach(date => {
+    if (viewMode === "thisYear") {
+      const yr = /^\d{4}/.test(date) ? parseInt(date.slice(0, 4), 10) : new Date(date).getFullYear();
+      if (yr !== currentYear) return;
+    }
+    const dayData = historicalLog[date];
+    if (!dayData || typeof dayData !== "object") return;
+    const matchKey = Object.keys(dayData).find(k => k.trim().toLowerCase() === cleanTarget);
+    if (!matchKey || !dayData[matchKey] || typeof dayData[matchKey] !== "object") return;
+    const sets = dayData[matchKey];
+    Object.keys(sets).forEach(setKey => {
+      const entry = sets[setKey];
+      if (!entry || typeof entry !== "object") return;
+      const w = parseFloat(entry.weight || "0");
+      if (Number.isFinite(w) && w > maxWeight) maxWeight = w;
+    });
+  });
+
+  return maxWeight;
+}
+window.getExerciseMaxWeight = getExerciseMaxWeight;
+
+function evaluateExerciseTargetStatus(targetRecord, maxWeight = 0, todayStr = getLocalDateStr()) {
+  if (!targetRecord || typeof targetRecord !== "object") {
+    return { hasTarget: false, achieved: false, deadlineReached: false, locked: false, deadlineIso: "" };
+  }
+  const weight = parseFloat(targetRecord.weight ?? targetRecord.targetWeight);
+  const hasTarget = Number.isFinite(weight) && weight > 0;
+  const rawDeadline = targetRecord.deadline || targetRecord.setDate || "";
+  const parsedDeadline = rawDeadline ? parseTargetDeadline(rawDeadline) : "";
+  const deadlineIso = parsedDeadline || "";
+
+  if (!hasTarget) {
+    return { hasTarget: false, achieved: false, deadlineReached: false, locked: false, deadlineIso };
+  }
+
+  const isMarkedCompleted = String(targetRecord.status || "").toUpperCase() === "COMPLETED";
+  const achieved = isMarkedCompleted || (Number.isFinite(maxWeight) && maxWeight >= weight);
+  const deadlineReached = Boolean(!achieved && deadlineIso && todayStr && todayStr >= deadlineIso);
+  const locked = Boolean(!achieved && !deadlineReached);
+
+  return { hasTarget, achieved, deadlineReached, locked, deadlineIso, weight };
+}
+window.evaluateExerciseTargetStatus = evaluateExerciseTargetStatus;
+
 // ================== THEME TOGGLE ==================
 const THEME_KEY = "deadryx-theme-v1";
 
@@ -121,6 +233,9 @@ function toggleTheme() {
 
 function triggerSync() {
   updateLastWriteTime();
+  if (typeof updateNotificationsBadges === "function") {
+    updateNotificationsBadges();
+  }
   if (typeof uploadToDrive === "function") {
     uploadToDrive().catch(e => console.error("Drive upload failed", e));
   }
@@ -434,8 +549,126 @@ function celebratePR(prData) {
 }
 
 // ================== NOTIFICATIONS POPOVER ==================
+const DISMISSED_TARGET_NOTIFS_KEY = "deadryx-dismissed-target-notifs-v1";
+
+function loadDismissedTargetNotifs() {
+  try {
+    const raw = JSON.parse(safeStorageGet(DISMISSED_TARGET_NOTIFS_KEY, "[]"));
+    return Array.isArray(raw) ? raw.filter(x => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function dismissTargetDeadlineNotification(dismissId) {
+  if (!dismissId) return;
+  const list = loadDismissedTargetNotifs();
+  if (!list.includes(dismissId)) {
+    list.push(dismissId);
+    if (list.length > 100) list.splice(0, list.length - 100);
+    safeStorageSet(DISMISSED_TARGET_NOTIFS_KEY, JSON.stringify(list));
+  }
+  updateNotificationsBadges();
+}
+window.dismissTargetDeadlineNotification = dismissTargetDeadlineNotification;
+
+function getArrivedTargetDeadlines() {
+  const emptyResult = { all: [], active: [] };
+  let targets = {};
+  let historicalLog = {};
+  try {
+    targets = sanitizeParsedJson(JSON.parse(safeStorageGet("deadryx-targets-v1", "{}"))) || {};
+    historicalLog = sanitizeParsedJson(JSON.parse(safeStorageGet("deadryx-historical-log-v1", "{}"))) || {};
+  } catch {
+    return emptyResult;
+  }
+
+  if (!targets || typeof targets !== "object") return emptyResult;
+  const todayStr = getLocalDateStr();
+  const dismissedSet = new Set(loadDismissedTargetNotifs());
+  const all = [];
+
+  Object.keys(targets).forEach(exName => {
+    if (!exName || FORBIDDEN_JSON_KEYS.has(exName)) return;
+    const entry = targets[exName];
+    if (!entry || typeof entry !== "object") return;
+
+    const scopes = ["thisYear", "lifetime"].filter(
+      s => entry[s] && typeof entry[s] === "object" && (entry[s].weight || entry[s].targetWeight)
+    );
+    const checks = scopes.length > 0
+      ? scopes.map(s => ({ viewMode: s, record: entry[s], checkMode: s }))
+      : ((entry.weight || entry.targetWeight)
+        ? [{ viewMode: "lifetime", record: entry, checkMode: "lifetime" }]
+        : []);
+
+    checks.forEach(({ viewMode, record, checkMode }) => {
+      const maxWeight = getExerciseMaxWeight(historicalLog, exName, checkMode);
+      const evalRes = evaluateExerciseTargetStatus(record, maxWeight, todayStr);
+      if (evalRes.deadlineReached) {
+        const cleanEx = String(exName).trim();
+        const dismissId = `${cleanEx.toLowerCase()}::${viewMode}::${evalRes.deadlineIso}::${evalRes.weight}`;
+        all.push({
+          exerciseName: cleanEx,
+          viewMode,
+          weight: evalRes.weight,
+          maxWeight,
+          deadline: evalRes.deadlineIso,
+          formattedDeadline: formatTargetDeadline(evalRes.deadlineIso),
+          dismissId
+        });
+      }
+    });
+  });
+
+  all.sort((a, b) => a.deadline.localeCompare(b.deadline) || a.exerciseName.localeCompare(b.exerciseName));
+  return {
+    all,
+    active: all.filter(it => !dismissedSet.has(it.dismissId))
+  };
+}
+window.getArrivedTargetDeadlines = getArrivedTargetDeadlines;
+
+function updateNotificationsBadges() {
+  const { active } = getArrivedTargetDeadlines();
+  const count = active.length;
+  document.querySelectorAll(".mobile-icon-btn").forEach(btn => {
+    let badge = btn.querySelector(".notif-badge");
+    if (count > 0) {
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "notif-badge";
+        badge.setAttribute("aria-hidden", "true");
+        btn.appendChild(badge);
+      }
+      badge.textContent = count > 9 ? "9+" : String(count);
+      btn.setAttribute(
+        "aria-label",
+        count === 1 ? "Notifications (1 target deadline arrived)" : `Notifications (${count} target deadlines arrived)`
+      );
+    } else {
+      if (badge) badge.remove();
+      btn.setAttribute("aria-label", "Notifications");
+    }
+  });
+}
+window.updateNotificationsBadges = updateNotificationsBadges;
+
 function buildNotificationsSummary() {
   const items = [];
+  const { active: arrivedDeadlines } = getArrivedTargetDeadlines();
+
+  arrivedDeadlines.forEach(item => {
+    const scopeLabel = item.viewMode === "lifetime" ? " (Lifetime)" : " (This Year)";
+    items.push({
+      isTargetAlert: true,
+      dismissId: item.dismissId,
+      href: `analysis.html?exercise=${encodeURIComponent(item.exerciseName)}${item.viewMode === "lifetime" ? "&view=lifetime" : ""}`,
+      title: `Deadline Arrived — ${item.exerciseName}${scopeLabel}`,
+      detail: `Target ${item.weight} kg reached its ${item.formattedDeadline} deadline (best: ${item.maxWeight} kg). Target unlocked — click to update.`
+    });
+  });
+
   const todayName = new Date().toLocaleDateString("en-US", { weekday: "long" });
   try {
     const split = JSON.parse(safeStorageGet("deadryx-split-config-v1", "null"));
@@ -451,7 +684,7 @@ function buildNotificationsSummary() {
     }
   } catch {}
 
-  if (items.length === 0) {
+  if (!items.some(it => !it.isTargetAlert)) {
     items.push({
       title: `Today (${todayName})`,
       detail: "Ready to track your lifts offline."
@@ -493,6 +726,51 @@ function buildNotificationsSummary() {
   return items;
 }
 
+function renderNotificationsPopoverContent(pop, triggerBtn) {
+  const items = buildNotificationsSummary();
+  pop.innerHTML = `
+    <div class="notif-popover-header">
+      <strong>Notifications</strong>
+      <button type="button" class="notif-close-btn" aria-label="Close notifications">&times;</button>
+    </div>
+    <div class="notif-popover-list">
+      ${items.map(it => it.isTargetAlert ? `
+        <div class="notif-item notif-item-alert">
+          <div class="notif-item-alert-head">
+            <a href="${escapeHtml(it.href)}" class="notif-alert-link">
+              <div class="notif-item-title">${escapeHtml(it.title)}</div>
+              <div class="notif-item-detail">${escapeHtml(it.detail)}</div>
+            </a>
+            <button type="button" class="notif-dismiss-btn" data-dismiss-id="${escapeHtml(it.dismissId)}" aria-label="Dismiss alert for ${escapeHtml(it.title)}" title="Dismiss">&times;</button>
+          </div>
+        </div>
+      ` : `
+        <div class="notif-item">
+          <div class="notif-item-title">${escapeHtml(it.title)}</div>
+          <div class="notif-item-detail">${escapeHtml(it.detail)}</div>
+        </div>
+      `).join("")}
+    </div>
+  `;
+
+  const closeBtn = pop.querySelector(".notif-close-btn");
+  if (closeBtn) {
+    closeBtn.addEventListener("click", () => {
+      pop.classList.remove("open");
+      if (triggerBtn) triggerBtn.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  pop.querySelectorAll(".notif-dismiss-btn").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dismissTargetDeadlineNotification(btn.getAttribute("data-dismiss-id"));
+      renderNotificationsPopoverContent(pop, triggerBtn);
+    });
+  });
+}
+
 function toggleNotificationsPopover(triggerBtn) {
   let pop = document.getElementById("deadryxNotifPopover");
   if (pop && pop.classList.contains("open")) {
@@ -509,29 +787,7 @@ function toggleNotificationsPopover(triggerBtn) {
     document.body.appendChild(pop);
   }
 
-  const items = buildNotificationsSummary();
-  pop.innerHTML = `
-    <div class="notif-popover-header">
-      <strong>Notifications</strong>
-      <button type="button" class="notif-close-btn" aria-label="Close notifications">&times;</button>
-    </div>
-    <div class="notif-popover-list">
-      ${items.map(it => `
-        <div class="notif-item">
-          <div class="notif-item-title">${escapeHtml(it.title)}</div>
-          <div class="notif-item-detail">${escapeHtml(it.detail)}</div>
-        </div>
-      `).join("")}
-    </div>
-  `;
-
-  const closeBtn = pop.querySelector(".notif-close-btn");
-  if (closeBtn) {
-    closeBtn.addEventListener("click", () => {
-      pop.classList.remove("open");
-      triggerBtn.setAttribute("aria-expanded", "false");
-    });
-  }
+  renderNotificationsPopoverContent(pop, triggerBtn);
 
   const rect = triggerBtn.getBoundingClientRect();
   pop.classList.add("open");
@@ -721,7 +977,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  // 5. Wire Notifications buttons across all pages
+  // 5. Wire Notifications buttons across all pages & render unread deadline badges
   document.querySelectorAll(".mobile-icon-btn").forEach(btn => {
     if (btn._notifBound) return;
     btn._notifBound = true;
@@ -731,6 +987,17 @@ document.addEventListener("DOMContentLoaded", () => {
       e.stopPropagation();
       toggleNotificationsPopover(btn);
     });
+  });
+  updateNotificationsBadges();
+
+  window.addEventListener("storage", (e) => {
+    if (
+      e.key === "deadryx-targets-v1" ||
+      e.key === "deadryx-historical-log-v1" ||
+      e.key === DISMISSED_TARGET_NOTIFS_KEY
+    ) {
+      updateNotificationsBadges();
+    }
   });
 
   document.addEventListener("click", (e) => {

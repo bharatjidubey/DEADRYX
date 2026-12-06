@@ -1230,6 +1230,11 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   min-width: 140px;
 }
 
+.lock-btn.deadline-unlocked {
+  background: linear-gradient(135deg, #f59e0b, #fbbf24);
+  color: #0b1119;
+}
+
 .lock-btn:disabled, .lock-btn.locked {
   background: rgba(255, 255, 255, 0.05);
   color: var(--muted);
@@ -1851,6 +1856,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 
 /* Mobile Icon Buttons */
 .mobile-icon-btn {
+  position: relative;
   background: transparent;
   border: 1px solid var(--border);
   color: var(--muted);
@@ -1863,6 +1869,24 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   justify-content: center;
   transition: all 0.2s ease;
   flex-shrink: 0;
+}
+
+.notif-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(239, 68, 68, 0.45);
+  pointer-events: none;
 }
 .mobile-icon-btn:hover {
   color: var(--text);
@@ -5932,6 +5956,57 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.82rem;
   color: var(--muted);
   margin-top: 0.15rem;
+}
+
+.notif-item-alert {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-left: 3px solid #f59e0b;
+  border-radius: 10px;
+  padding: 0.55rem 0.65rem;
+}
+
+.notif-item-alert .notif-item-title {
+  color: #fbbf24;
+}
+
+[data-theme="light"] .notif-item-alert .notif-item-title {
+  color: #b45309;
+}
+
+.notif-item-alert-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.notif-alert-link {
+  flex: 1;
+  text-decoration: none;
+  color: inherit;
+  display: block;
+}
+
+.notif-alert-link:hover .notif-item-detail {
+  color: var(--text);
+}
+
+.notif-dismiss-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.15rem 0.35rem;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.notif-dismiss-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
 }
 
 @media (max-width: 360px) {

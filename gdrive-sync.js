@@ -845,6 +845,9 @@ async function fetchAndSyncFromDrive() {
         if (typeof window !== 'undefined' && typeof window.reloadStateFromStorage === 'function') {
           window.reloadStateFromStorage(false);
         }
+        if (typeof window !== 'undefined' && typeof window.updateNotificationsBadges === 'function') {
+          window.updateNotificationsBadges();
+        }
         updateSyncStatus("Synced: " + new Date().toLocaleTimeString());
 
         // Refresh UI if functions are available on the current page

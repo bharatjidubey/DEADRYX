@@ -66,6 +66,14 @@ function getAllAvailableExercises() {
     });
   } catch {}
 
+  // 2b. Ensure any exercise with saved targets appears in switcher
+  try {
+    const targets = loadTargets();
+    Object.keys(targets || {}).forEach(k => {
+      if (k && !FORBIDDEN_KEYS.has(k)) set.add(k);
+    });
+  } catch {}
+
   // 3. Add standard popular exercises
   const DEFAULT_LIST = [
     "Barbell Bench Press", "Incline Dumbbell Press", "Cable Crossover",
@@ -115,9 +123,12 @@ function initExerciseSelect() {
       select.appendChild(opt);
     });
 
-    select.addEventListener("change", (e) => {
-      switchExercise(e.target.value);
-    });
+    if (!select._changeBound) {
+      select._changeBound = true;
+      select.addEventListener("change", (e) => {
+        switchExercise(e.target.value);
+      });
+    }
   }
 }
 
@@ -168,13 +179,15 @@ function getExerciseTarget(targets, exName, viewMode) {
   if (scoped && (scoped.weight || scoped.targetWeight)) {
     return {
       weight: parseFloat(scoped.weight ?? scoped.targetWeight),
-      deadline: scoped.deadline || scoped.setDate || ""
+      deadline: scoped.deadline || scoped.setDate || "",
+      status: scoped.status || entry.status || ""
     };
   }
   if (entry.weight || entry.targetWeight) {
     return {
       weight: parseFloat(entry.weight ?? entry.targetWeight),
-      deadline: entry.deadline || entry.setDate || ""
+      deadline: entry.deadline || entry.setDate || "",
+      status: entry.status || ""
     };
   }
   return null;
@@ -188,65 +201,14 @@ function saveTargets(data) {
   }
 }
 
-function isValidCalendarYMD(y, m, d) {
-  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
-  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
-  const dt = new Date(y, m - 1, d);
-  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
-}
-
 function formatDeadline(stored) {
-  if (!stored) return "";
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  if (/^\d{4}-\d{2}-\d{2}$/.test(stored)) {
-    const [y, m, d] = stored.split("-");
-    const mi = parseInt(m, 10) - 1;
-    if (months[mi]) return parseInt(d, 10) + " " + months[mi] + " " + y;
-  }
-  if (/^\d{4}-\d{2}$/.test(stored)) {
-    const [y, m] = stored.split("-");
-    const mi = parseInt(m, 10) - 1;
-    if (months[mi]) return "1 " + months[mi] + " " + y;
-  }
-  return stored;
+  if (typeof window.formatTargetDeadline === "function") return window.formatTargetDeadline(stored);
+  return stored || "";
 }
 
 function parseDeadline(text) {
-  if (!text) return "";
-  const t = text.trim();
-  if (!t) return "";
-  // Already YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) {
-    const [y, m, d] = t.split("-").map(Number);
-    return isValidCalendarYMD(y, m, d) ? t : null;
-  }
-  // Already YYYY-MM
-  if (/^\d{4}-\d{2}$/.test(t)) {
-    const [y, m] = t.split("-").map(Number);
-    return isValidCalendarYMD(y, m, 1) ? `${t}-01` : null;
-  }
-  // DD-MM-YYYY or DD/MM/YYYY
-  const dmy = t.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{4})$/);
-  if (dmy) {
-    const day = parseInt(dmy[1], 10);
-    const mon = parseInt(dmy[2], 10);
-    const yr = parseInt(dmy[3], 10);
-    return isValidCalendarYMD(yr, mon, day)
-      ? `${yr}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`
-      : null;
-  }
-  // "25 Dec 2026" or "25 Dec, 2026"
-  const months = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
-  const parts = t.replace(",", "").toLowerCase().split(/\s+/);
-  if (parts.length === 3) {
-    const day = parseInt(parts[0], 10);
-    const mi = months.indexOf(parts[1].substring(0, 3));
-    const yr = parseInt(parts[2], 10);
-    if (/^\d{4}$/.test(parts[2]) && mi >= 0 && isValidCalendarYMD(yr, mi + 1, day)) {
-      return `${yr}-${String(mi + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
-  }
-  return null;
+  if (typeof window.parseTargetDeadline === "function") return window.parseTargetDeadline(text);
+  return text ? String(text).trim() : "";
 }
 
 function renderTargetBlock() {
@@ -263,18 +225,33 @@ function renderTargetBlock() {
       if (item.maxWeight > highestWeight) highestWeight = item.maxWeight;
     });
 
-    if (highestWeight >= t.weight) {
+    const todayStr = (typeof window.getLocalDateStr === "function")
+      ? window.getLocalDateStr()
+      : new Date().toISOString().split("T")[0];
+    const evalRes = (typeof window.evaluateExerciseTargetStatus === "function")
+      ? window.evaluateExerciseTargetStatus(t, highestWeight, todayStr)
+      : { achieved: highestWeight >= t.weight, deadlineReached: Boolean(t.deadline && todayStr >= t.deadline && highestWeight < t.weight) };
+
+    if (evalRes.achieved) {
       targetWeightInput.disabled = false;
       targetDateInput.disabled = false;
       saveTargetBtn.disabled = false;
       saveTargetBtn.textContent = "Target Reached! Set New";
+      saveTargetBtn.classList.remove("locked", "deadline-unlocked");
+    } else if (evalRes.deadlineReached) {
+      targetWeightInput.disabled = false;
+      targetDateInput.disabled = false;
+      saveTargetBtn.disabled = false;
+      saveTargetBtn.textContent = "Deadline Reached! Update Target";
       saveTargetBtn.classList.remove("locked");
+      saveTargetBtn.classList.add("deadline-unlocked");
     } else {
       targetWeightInput.disabled = true;
       targetDateInput.disabled = true;
       saveTargetBtn.disabled = true;
       saveTargetBtn.textContent = "Target Locked";
       saveTargetBtn.classList.add("locked");
+      saveTargetBtn.classList.remove("deadline-unlocked");
     }
   } else {
     targetWeightInput.value = "";
@@ -283,7 +260,7 @@ function renderTargetBlock() {
     targetDateInput.disabled = false;
     saveTargetBtn.disabled = false;
     saveTargetBtn.textContent = "Lock Target";
-    saveTargetBtn.classList.remove("locked");
+    saveTargetBtn.classList.remove("locked", "deadline-unlocked");
   }
 }
 
@@ -1000,7 +977,12 @@ function attachChartInteraction() {
 function initAnalysisPage() {
   initExerciseSelect();
   historicalData = processHistoricalData();
-  renderChart("thisYear");
+  const initialView = params.get("view") === "lifetime" ? "lifetime" : "thisYear";
+  if (initialView === "lifetime") {
+    if (btnLifetime) btnLifetime.classList.add("active");
+    if (btnThisYear) btnThisYear.classList.remove("active");
+  }
+  renderChart(initialView);
   attachChartInteraction();
 
   if (btnThisYear) {
@@ -1024,21 +1006,25 @@ function initAnalysisPage() {
       const w = parseFloat(targetWeightInput.value);
       const rawDate = targetDateInput.value;
       const d = parseDeadline(rawDate);
+      const notifyErr = (msg) => {
+        if (typeof window.showToast === "function") window.showToast(msg, "error");
+        else alert(msg);
+      };
 
       if (!Number.isFinite(w) || w <= 0 || w > 5000) {
-        if (typeof window.showToast === "function") {
-          window.showToast("Please enter a valid target weight between 0.5 and 5000 kg.", "error");
-        } else {
-          alert("Please enter a valid target weight between 0.5 and 5000 kg.");
-        }
+        notifyErr("Please enter a valid target weight between 0.5 and 5000 kg.");
         return;
       }
-      if (d === null) {
-        if (typeof window.showToast === "function") {
-          window.showToast("Invalid deadline date. Use e.g. '25 Dec 2026' or '25/12/2026'.", "error");
-        } else {
-          alert("Invalid deadline date. Use e.g. '25 Dec 2026' or '25/12/2026'.");
-        }
+      if (!d) {
+        notifyErr("Please enter a valid future deadline date (e.g. '25 Dec 2026' or '25/12/2026').");
+        return;
+      }
+
+      const todayStr = (typeof window.getLocalDateStr === "function")
+        ? window.getLocalDateStr()
+        : new Date().toISOString().split("T")[0];
+      if (d <= todayStr) {
+        notifyErr("Please choose a future deadline date (after today) to lock your target.");
         return;
       }
 
@@ -1050,6 +1036,14 @@ function initAnalysisPage() {
         targets[existingKey] = {};
       }
       targets[existingKey][currentViewMode] = { weight: w, deadline: d };
+      // Clear superseded legacy flat fields so unlocked legacy entries migrate cleanly
+      delete targets[existingKey].targetWeight;
+      delete targets[existingKey].weight;
+      delete targets[existingKey].deadline;
+      delete targets[existingKey].setDate;
+      delete targets[existingKey].status;
+      delete targets[existingKey].completedDate;
+
       saveTargets(targets);
       triggerSync();
 
@@ -1074,6 +1068,11 @@ function initAnalysisPage() {
   if (calendarBtn && hiddenPicker) {
     calendarBtn.addEventListener("click", () => {
       if (targetDateInput.disabled) return;
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      if (typeof window.getLocalDateStr === "function") {
+        hiddenPicker.min = window.getLocalDateStr(tomorrow);
+      }
       const currentParsed = parseDeadline(targetDateInput.value);
       if (currentParsed) hiddenPicker.value = currentParsed;
       if (typeof hiddenPicker.showPicker === "function") {
