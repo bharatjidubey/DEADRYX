@@ -122,6 +122,9 @@ input {
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 1.4rem 1.5rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   transition: border-color 0.3s ease, box-shadow 0.3s ease;
   /* Entrance animation */
   opacity: 0;
@@ -279,6 +282,8 @@ input {
 
 .main-content {
   padding: 1.5rem;
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
@@ -528,10 +533,18 @@ input {
 
 .exercise-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .exercise-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.8rem;
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -556,6 +569,10 @@ input {
   justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 0.65rem;
+}
+
+.exercise-top > div:first-child {
+  min-width: 0;
 }
 
 .exercise-title {
@@ -702,6 +719,8 @@ input {
 }
 
 .sets-table {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -715,9 +734,18 @@ input {
 .table-head,
 .set-row {
   display: grid;
-  grid-template-columns: minmax(92px, max-content) 1.2fr 1fr 0.7fr 0.65fr 0.65fr;
+  grid-template-columns: minmax(92px, max-content) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 0.65fr) minmax(0, 0.65fr);
   gap: 0.5rem;
   align-items: center;
+}
+
+.set-row > * {
+  min-width: 0;
+}
+
+.previous-display {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .table-head {
@@ -975,7 +1003,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 
 @media (max-width: 900px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
@@ -1002,7 +1030,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .calendar-panel,
   .day-panel,
   .attendance-panel,
-  .selected-day-panel {
+  .selected-day-panel,
+  .bmi-panel,
+  .stats-panel {
     padding: 1rem;
   }
 }
@@ -2063,17 +2093,22 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 /* Split View for Exercises - lowered breakpoint for tablet-like mobile */
 @media (min-width: 769px) {
   .exercise-list {
-    grid-template-columns: 1fr 1fr;
-    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
     gap: 1.25rem;
   }
 
   .table-grid {
-    min-width: 100%;
+    width: 100%;
+    min-width: 430px;
   }
   .table-head, .set-row {
-    grid-template-columns: minmax(88px, max-content) 1fr 0.9fr 0.6fr 0.6fr 0.55fr;
+    grid-template-columns: minmax(82px, max-content) minmax(0, 1.1fr) minmax(0, 0.95fr) minmax(0, 0.6fr) minmax(0, 0.58fr) minmax(0, 0.62fr);
     gap: 0.35rem;
+  }
+  .set-row .field-input {
+    min-width: 0;
+    padding: 0.45rem 0.5rem;
   }
   .set-badge {
     padding: 0.22rem 0.5rem;
@@ -2512,7 +2547,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 
 /* ========== BMI PANEL ========== */
 .bmi-panel {
-  padding: 1.1rem;
+  padding: 1.5rem;
 }
 
 .bmi-inputs {
@@ -4030,6 +4065,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .dashboard-grid {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-width: 0;
   gap: 1.5rem;
 }
 
@@ -4037,6 +4074,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 .dashboard-right {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
   gap: 1.5rem;
 }
 
@@ -4600,19 +4640,17 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
 /* Responsive Tablet layout fixes */
 @media (max-width: 1024px) {
   .dashboard-grid {
-    grid-template-columns: 1.4fr 1fr;
     gap: 1.25rem;
   }
 }
 
 @media (max-width: 900px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .dashboard-grid {
-    grid-template-columns: 1fr;
-    gap: 1.5rem;
+    gap: 1.25rem;
   }
 
   .desktop-header-actions {
