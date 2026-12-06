@@ -1,4 +1,4 @@
-const CACHE_NAME = 'deadryx-cache-v22';
+const CACHE_NAME = 'deadryx-cache-v23';
 
 // Core local files cached synchronously during service worker install
 const ASSETS_TO_CACHE = [

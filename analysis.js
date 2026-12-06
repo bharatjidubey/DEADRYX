@@ -551,8 +551,8 @@ function renderChart(viewMode = "thisYear") {
 
       ctx.setLineDash([]);
       const bgFill = isLight ? "#f0f3f8" : "#0b0f16";
-      const outerRingColor = isLight ? "#059669" : "#ffffff";
-      const innerDotColor = isLight ? "#059669" : "#36e28a";
+      const outerRingColor = isLight ? "#d97706" : "#ffffff";
+      const innerDotColor = isLight ? "#d97706" : "#f59e0b";
 
       ctx.fillStyle = bgFill;
       ctx.beginPath();
@@ -683,8 +683,8 @@ function renderChart(viewMode = "thisYear") {
       // Area fill + curve across valid points
       if (activePts.length > 1) {
         const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + plotH);
-        grad.addColorStop(0, "rgba(54, 226, 138, 0.35)");
-        grad.addColorStop(1, "rgba(54, 226, 138, 0.0)");
+        grad.addColorStop(0, "rgba(245, 158, 11, 0.35)");
+        grad.addColorStop(1, "rgba(245, 158, 11, 0.0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.moveTo(activePts[0].x, pad.t + plotH);
@@ -693,7 +693,7 @@ function renderChart(viewMode = "thisYear") {
         ctx.closePath();
         ctx.fill();
 
-        ctx.strokeStyle = "#36e28a";
+        ctx.strokeStyle = "#f59e0b";
         ctx.lineWidth = 3;
         ctx.lineJoin = "round";
         ctx.beginPath();
@@ -704,7 +704,7 @@ function renderChart(viewMode = "thisYear") {
       // Data points
       const ptRadius = activePts.length === 1 ? 8 : 5.5;
       const ptFill = isLight ? "#ffffff" : "#0b0f16";
-      const ptStroke = isLight ? "#059669" : "#36e28a";
+      const ptStroke = isLight ? "#d97706" : "#f59e0b";
       activePts.forEach(p => {
         ctx.fillStyle = ptFill;
         ctx.beginPath();
@@ -779,19 +779,19 @@ function renderChart(viewMode = "thisYear") {
       datasets: [{
         label: "Max Weight (kg)",
         data: dataPoints,
-        borderColor: "#36e28a",
+        borderColor: "#f59e0b",
         backgroundColor: (context) => {
           const { chart } = context;
           const { ctx: c, chartArea } = chart;
-          if (!chartArea) return "rgba(54, 226, 138, 0.2)";
+          if (!chartArea) return "rgba(245, 158, 11, 0.2)";
           const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-          g.addColorStop(0, "rgba(54, 226, 138, 0.38)");
-          g.addColorStop(1, "rgba(54, 226, 138, 0.0)");
+          g.addColorStop(0, "rgba(245, 158, 11, 0.38)");
+          g.addColorStop(1, "rgba(245, 158, 11, 0.0)");
           return g;
         },
         borderWidth: 3,
         pointBackgroundColor: isLightTheme ? "#ffffff" : "#0b0f16",
-        pointBorderColor: isLightTheme ? "#059669" : "#36e28a",
+        pointBorderColor: isLightTheme ? "#d97706" : "#f59e0b",
         pointBorderWidth: 2.5,
         pointRadius: validWeights.length === 1 ? 8 : 6,
         fill: true,
